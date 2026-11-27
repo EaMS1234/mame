@@ -50393,5 +50393,7 @@ pp01
 
 @source:computador_8bits/56k.cpp
 8bits_56k
+
+@source:computador_8bits/32k.cpp
 8bits_32k
 

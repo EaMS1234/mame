@@ -185,23 +185,33 @@ class MameSerial:
                     pass
 
 
+REGIAO_BOOT = 0x2000   # $2000-$3FFF: tamanho da regiao do boot.bin no mapa de memoria
+
+
 def prepare_payload(bin_path: str) -> bytes:
-    """Lê o .bin (máx. 32 KB) e garante a condição de parada do bootloader."""
+    """Lê o .bin e garante a condição de parada do bootloader (DEADBEEF)."""
     if not os.path.isfile(bin_path):
         raise FileNotFoundError(f"Arquivo não encontrado: {bin_path}")
 
     with open(bin_path, "rb") as f:
         payload = bytearray(f.read())
 
-    if len(payload) > 0x8000:
-        raise ValueError(f"Arquivo excede 32768 bytes ({len(payload)} bytes).")
-
+    # A imagem e carregada em $2000-$3FFF (8 KiB), conforme o mapa de memoria do
+    # protocolo. O bootloader calcula o endereco com "set 5,h" (um OR, nao uma
+    # soma), entao acima de 8 KiB ele graveria em enderecos errados EM SILENCIO.
+    # Barramos aqui para o erro aparecer no upload, e nao como crash misterioso.
     magic = b"\xDE\xAD\xBE\xEF"
-    if len(payload) < 0x8000 and not payload.endswith(magic):
-        if len(payload) <= 0x8000 - 4:
-            payload.extend(magic)
-        else:
-            payload.extend(b"\x00" * (0x8000 - len(payload)))
+    if not payload.endswith(magic):
+        payload.extend(magic)
+
+    # A checagem e feita APOS anexar o DEADBEEF: ele tambem e gravado na RAM,
+    # entao conta para o limite da regiao.
+    if len(payload) > REGIAO_BOOT:
+        raise ValueError(
+            f"Imagem excede {REGIAO_BOOT - 4} bytes "
+            f"({len(payload) - 4} bytes + 4 de DEADBEEF = {len(payload)}): "
+            f"nao cabe na regiao $2000-$3FFF reservada ao boot.bin."
+        )
 
     return bytes(payload)
 
@@ -233,25 +243,26 @@ def upload_binary(serial_port: MameSerial, payload: bytes) -> None:
         serial_port.write(packet)
 
         is_last = (offset == total - 1)
-        if not is_last:
-            echo = serial_port.readBytes(3)
-            if echo != packet:
+        # A BIOS atual nao reseta mais o SIO antes do JP, entao o eco sai
+        # completo tambem no ultimo pacote. Lemos todos, inclusive o ultimo:
+        # assim nada de lixo sobra no buffer e nenhum flush() e necessario
+        # (um flush aqui engoliria a primeira saida do programa carregado).
+        echo = serial_port.readBytes(3)
+        if echo != packet:
+            if is_last and not echo:
+                pass          # ROM antiga (bootloader.asm): truncava o eco
+            else:
                 raise RuntimeError(
                     f"Falha de eco no offset 0x{offset:04X}: "
                     f"enviado {packet.hex(' ')}, recebido {echo.hex(' ')}"
                 )
-        else:
-            # No último byte (0xEF ou offset 0x7FFF), o bootloader salta para $8000
-            # e o Channel Reset ($18) da SIO interrompe o eco final, gerando lixo (ex: 0xF8).
-            time.sleep(0.02)
-            serial_port.flush()
 
         if (offset + 1) % 256 == 0 or is_last:
             pct = ((offset + 1) * 100) // total
             print(f"\r[Bootloader] Enviando: {offset + 1}/{total} bytes ({pct}%)", end="", flush=True)
 
     elapsed = time.monotonic() - t0
-    print(f"\n[Bootloader] Concluído em {elapsed:.2f}s! Z80 executando a partir de $8000.")
+    print(f"\n[Bootloader] Concluído em {elapsed:.2f}s! Z80 executando a partir de $2000.")
 
 def serial_terminal(serial_port: MameSerial) -> None:
     """

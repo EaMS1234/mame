@@ -7,7 +7,7 @@ SIO_AD      EQU     00h             ; Channel A Data    (B/A=0, C/D=0)
 SIO_BD      EQU     01h             ; Channel B Data    (B/A=1, C/D=0)
 SIO_AC      EQU     02h             ; Channel A Control (B/A=0, C/D=1)
 SIO_BC      EQU     03h             ; Channel B Control (B/A=1, C/D=1)
-LOAD_BASE   EQU     4000h           ; Target RAM base address
+LOAD_BASE   EQU     2000h           ; Target RAM base address (boot.bin, conforme protocolo)
 
             ORG     0000h
 
@@ -53,7 +53,7 @@ rx_packet:
             ; Store data byte at $2000 + N
             ld      l, b            ; HL = N
             ld      h, c
-            set     7, h            ; HL = $2000 + N (since N <= 7FFFh)
+            set     5, h            ; HL = $2000 + N (N <= 1FFFh: regiao boot.bin de 8 KiB)
             ld      (hl), d         ; Write byte to RAM
 
             ; 3) Tx the same 3-byte message back
@@ -104,7 +104,7 @@ soft_reset:
             out     (SIO_AC), a     ; Reset SIO/0 Channel A
             out     (SIO_BC), a     ; Reset SIO/0 Channel B
             ld      sp, 0000h       ; Reset stack pointer
-            jp      LOAD_BASE       ; Start executing payload at $8000
+            jp      LOAD_BASE       ; Start executing payload at $2000
 
 ; ----------------------------------------------------------------------------
 ; Polled Serial Subroutines (Channel A)

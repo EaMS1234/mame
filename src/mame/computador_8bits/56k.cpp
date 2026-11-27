@@ -103,7 +103,7 @@ void sioserial_state::sioserial(machine_config &config)
 
 ROM_START( 8bits_56k )
 	ROM_REGION( 0x2000, "maincpu", 0 )
-	ROM_LOAD( "bootloader.bin", 0x0000, 0x00FF, CRC(707992cf) SHA1(c851ef0bf8b25242e55ed95258e03b3ebac009f1) )
+	ROM_LOAD( "bios.bin", 0x0000, 0x02d1, CRC(16000237) SHA1(0265e7fe4262fd78a2e0bcc6215388d8fb9a13e7) )
 ROM_END
 
 } // anonymous namespace

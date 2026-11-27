@@ -49,3 +49,50 @@ regtests/chdman/temp
 regtests/jedutil/output
 /CMakeLists.txt
 /samples
+
+# ============================================================================
+# Computador Z80 + ESP32
+#
+# As regras "/*" e "/*/" la em cima ignoram tudo na raiz, liberando so as
+# pastas do MAME. Isso protege o ./8bits (73 MB) e o build/, mas tambem
+# esconderia todo este projeto. As excecoes abaixo precisam vir DEPOIS
+# daquelas regras - no git, a ultima regra que casa e a que vale.
+#
+# ATENCAO: no .gitignore o "#" so comeca comentario no INICIO da linha.
+# Comentario no fim da linha vira parte do padrao e a regra nao casa nada.
+# Por isso tudo aqui esta em linhas separadas.
+# ============================================================================
+
+# BIOS, BASIC e programas .bas
+!/roms/
+# esquematico e Protocolo.pdf
+!/projectDocs/
+# firmware Arduino do ESP32
+!/esp32_firmware/
+# sketch de diagnostico da placa
+!/esp32_teste/
+# fonte do LEIAME da entrega
+!/docs_entrega/
+# pacote pronto para o hardware (ver nota abaixo)
+!/entrega/
+# esp32.py, serial.py, basic_run.py, test_*.py
+!/*.py
+# run.sh, build-*.sh, run-basic-test.sh
+!/*.sh
+
+# A entrega/ e gerada pelo build-entrega.sh e duplica arquivos que ja estao
+# versionados. Mesmo assim vai para o repositorio: sao 104 KB e e exatamente
+# o que um colega com Arduino IDE - e sem WSL, pasmo e MAME - precisa ter em
+# maos. Alem disso a bios_x64_115200.bin so existe la.
+# Para nao versionar, troque o "!/entrega/" acima por "/entrega/".
+
+# --- gerados, nao versionar ---
+
+# "cartao SD" do esp32.py e dos testes
+/sdcard/
+/sdcard_teste/
+/sdcard_basic/
+# 198 KB, sai do traduz.py + nascom_basic_orig.asm
+roms/basic/nascom_basic.asm
+# sai do build-basic.sh
+roms/basic/basic.bin
