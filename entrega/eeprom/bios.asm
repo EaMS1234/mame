@@ -22,6 +22,19 @@ SIO_BC      EQU     03h             ; canal B - controle/status
 ; O build-entrega.sh gera as duas versoes trocando esta linha.
 SIO_WR4     EQU     84h
 
+; Sinalizador: com 1 aqui, o RST 18h sempre responde "sem tecla".
+;
+; Existe porque o MS BASIC checa Ctrl+C entre CADA comando do programa
+; (RUNCNT -> TSTBRK), e essa checagem LE a tecla pendente e a DESCARTA se
+; nao for Ctrl+C, Esc ou Ctrl+S. Um programa que leia o teclado por conta
+; propria (INP) disputa cada tecla com o interpretador e perde metade.
+;
+; Com o sinalizador ligado o TSTBRK nunca ve tecla, e o programa fica com
+; todas. O preco e que Ctrl+C para de interromper o programa - quem liga
+; precisa oferecer a propria saida. Em BASIC: POKE -16,1 liga, POKE -16,0
+; desliga.
+BRKOFF      EQU     0FFF0h
+
 LOAD_BASE   EQU     2000h           ; onde o boot.bin e carregado
 EOT         EQU     04h             ; fim de requisicao
 SEP         EQU     7Ch             ; '|' separador de argumentos
@@ -35,8 +48,8 @@ ERRO        EQU     0FFh
             di
             jp      bios_init
 
-            ORG     0008h           ; RST 08h: transmite A
-            jp      bios_tx
+            ORG     0008h           ; RST 08h: imprime A
+            jp      bios_putchar
 
             ORG     0010h           ; RST 10h: recebe em A
             jp      bios_rx
@@ -74,6 +87,33 @@ ERRO        EQU     0FFh
 ; ============================================================================
             ORG     0100h
 
+; RST 08h - imprime um caractere.
+;
+; Vai ENQUADRADO como a syscall 01h: [01h][caractere][04h]. Nao e o byte
+; cru.
+;
+; Motivo: com o byte cru, o fio carrega duas coisas misturadas - pedidos de
+; protocolo e texto solto - e o host nao tem como saber qual e qual. Os
+; opcodes de rede batem em ASCII imprimivel ('"' e 22h, 'A' e 41h), entao
+; digitar uma aspa derrubava o terminal. Enquadrando, TODO byte no fio e
+; protocolo e a ambiguidade acaba.
+;
+; Custa 3 bytes por caractere. O bios_tx cru continua existindo e e o que o
+; bootloader e as proprias syscalls usam - eles ja montam o enquadramento.
+;
+; Preserva A e os flags, como a versao antiga.
+bios_putchar:
+            push    af
+            ld      a, 01h
+            call    bios_tx
+            pop     af
+            push    af
+            call    bios_tx
+            ld      a, EOT
+            call    bios_tx
+            pop     af
+            ret
+
 bios_tx:                            ; A = byte a transmitir. Preserva tudo.
             push    af
 bios_tx_w:
@@ -93,6 +133,9 @@ bios_rx:                            ; retorna A = byte recebido (bloqueante)
 
 bios_status:                        ; retorna A=1 e Z=0 se ha byte esperando,
                                     ; A=0 e Z=1 se nao ha.
+            ld      a, (BRKOFF)     ; o programa pediu o teclado so para ele?
+            or      a
+            jr      nz, bios_mudo
             in      a, (SIO_AC)
             and     01h             ; bit 0 = Rx Character Available
             ret                     ; DESVIO do protocolo: devolvemos 0/1 com os
@@ -103,6 +146,8 @@ bios_status:                        ; retorna A=1 e Z=0 se ha byte esperando,
                                     ; faz exatamente isso (TSTBRK: RST 18H /
                                     ; RET Z), e com o RR0 cru ele enxergaria
                                     ; tecla pressionada o tempo todo.
+bios_mudo:  xor     a               ; "sem tecla" - ver BRKOFF
+            ret
 
 ; ---------------------------------------------------------------------------
 ; tx_str: transmite a string NUL-terminada apontada por HL (sem o NUL).
@@ -367,6 +412,9 @@ bios_init:
             di
             ld      sp, 0000h       ; pilha no topo da RAM
 
+            xor     a               ; a RAM comeca com lixo: sem isto o
+            ld      (BRKOFF), a     ; Ctrl+C poderia nascer desligado
+
             ld      a, 18h          ; reset do canal B (mantem INT inativa)
             out     (SIO_BC), a
 
@@ -391,7 +439,19 @@ rx_packet:
 
             ld      l, b            ; HL = N
             ld      h, c
-            set     5, h            ; HL = $2000 + N  (N <= 1FFFh)
+            ld      a, h            ; HL = LOAD_BASE + N
+            add     a, high LOAD_BASE
+            ld      h, a            ; soma de verdade, nao "set 5,h".
+                                    ; Soma no H, e nao "add hl,de": DE nao
+                                    ; esta livre - D carrega o byte de dado
+                                    ; que ainda vai ser gravado e ecoado.
+                                    ; LOAD_BASE termina em 00h, entao somar
+                                    ; o byte alto e exato.
+                                    ; O "set 5,h" era um OR: funcionava so
+                                    ; enquanto N cabia em 13 bits, e acima
+                                    ; disso gravava em endereco errado EM
+                                    ; SILENCIO. Com a soma, N vai ate 16
+                                    ; bits e a regiao de boot pode crescer.
             ld      (hl), d
 
             ld      a, b            ; ecoa os 3 bytes de volta

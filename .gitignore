@@ -92,7 +92,6 @@ regtests/jedutil/output
 /sdcard/
 /sdcard_teste/
 /sdcard_basic/
-# 198 KB, sai do traduz.py + nascom_basic_orig.asm
-roms/basic/nascom_basic.asm
-# sai do build-basic.sh
-roms/basic/basic.bin
+# gerados do build-basic56.sh
+roms/basic56k/nascom56.asm
+roms/basic56k/build/

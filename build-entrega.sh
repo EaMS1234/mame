@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 [ -f roms/8bits_56k/bios.bin ] || { echo "falta roms/8bits_56k/bios.bin - rode ./build-rom.sh"; exit 1; }
-[ -f roms/basic/basic.bin ]    || { echo "falta roms/basic/basic.bin - rode ./build-basic.sh"; exit 1; }
+[ -f roms/basic56k/basic56.bin ] || { echo "falta roms/basic56k/basic56.bin - rode ./build-basic56.sh"; exit 1; }
 
 rm -rf entrega
 mkdir -p entrega/eeprom entrega/cartao_sd
@@ -42,11 +42,17 @@ DIF=$( { cmp -l entrega/eeprom/bios_x32_115200.bin \
 cp -r esp32_teste entrega/
 cp -r esp32_firmware entrega/
 
+# o gravador de EEPROM, se tiver sido montado
+if [ -f roms/gravador/gravador.bin ]; then
+  cp roms/gravador/gravador.bin roms/gravador/README.md entrega/eeprom/
+fi
+
 # 4. conteudo do cartao SD. O nome boot.bin e obrigatorio: e o que a BIOS
 # pede, literalmente ("10h /boot.bin").
-cp roms/basic/basic.bin entrega/cartao_sd/boot.bin
-cp roms/basic/calc.bas  entrega/cartao_sd/
-cp roms/basic/demo.bas  entrega/cartao_sd/
+cp roms/basic56k/basic56.bin entrega/cartao_sd/boot.bin
+cp roms/basic56k/calc.bas  entrega/cartao_sd/
+cp roms/basic56k/demo.bas  entrega/cartao_sd/
+cp roms/basic56k/snake.bas entrega/cartao_sd/
 
 # o passo a passo. Mora FORA de entrega/ porque este script apaga e recria
 # essa pasta - se o LEIAME morasse la dentro, a primeira regeracao o perderia.

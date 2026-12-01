@@ -68,21 +68,16 @@ static const int PINO_RESET = -1;  // -1 = reset do Z80 na mao (opcional)
 static const bool RESPONDE_MEMORY_TOP = true;
 static const char MEMORY_TOP[] = "57343";
 
-/* MODO_TERMINAL
-   ------------
-   O protocolo tem um furo: os opcodes de rede, bluetooth e timer colidem com
-   ASCII imprimivel - 21h e '!', 22h e '"', 25h e '%', 31h e '1', 41h e 'A'.
-   Enquanto o Z80 so falava o protocolo isso nao aparecia, porque tudo era
-   opcode. Mas o BASIC escreve texto cru pela serial: ali um 'A' seria lido
-   como "leia o timer".
+/* Nao existe mais "modo terminal".
+   
+   A BIOS enquadra o RST 08h como syscall 01h ([01h][caractere][04h]), entao
+   TODO byte que vem do Z80 e protocolo - inclusive o texto que aparece na
+   tela. Nao ha o que desambiguar.
 
-   Com MODO_TERMINAL = true servimos apenas os opcodes abaixo de 20h (que sao
-   caracteres de controle e nenhum programa imprime) e tratamos o resto como
-   texto. E o que o BASIC precisa. Rede, bluetooth e timer ficam indisponiveis.
-
-   Com false, todo byte e opcode: use para programas em assembly que falam
-   so o protocolo e nao imprimem texto cru. */
-static const bool MODO_TERMINAL = true;
+   Antes disso havia aqui uma lista de "opcodes seguros", so os abaixo de
+   20h, porque os de rede batem em ASCII imprimivel: '"' e 22h, 'A' e 41h.
+   Digitar uma aspa derrubava o terminal, e rede e bluetooth nao
+   funcionavam. Era remendo. */
 
 // ------------------------------------------------------------- constantes
 static const uint8_t EOT  = 0x04;    // fim de requisicao
@@ -149,6 +144,7 @@ static bool caminhoValido(const char *p) {
   return strstr(p, "..") == NULL;
 }
 
+static void respondeMemoryTop(const char *texto);
 static void log(const char *msg) { Serial.print("[esp32] "); Serial.println(msg); }
 
 // ------------------------------------------------------------- carregador
@@ -184,8 +180,8 @@ static bool enviaImagem() {
   if (!f) { Serial.println("[esp32] nao achei /boot.bin no cartao"); return false; }
 
   uint32_t total = f.size();
-  if (total > 8188) {          // 8192 da regiao menos os 4 do DEADBEEF
-    Serial.println("[esp32] /boot.bin nao cabe em $2000-$3FFF (max 8188 bytes)");
+  if (total > 16380) {         // 16384 da regiao menos os 4 do DEADBEEF
+    Serial.println("[esp32] /boot.bin nao cabe em $2000-$5FFF (max 16380 bytes)");
     f.close();
     return false;
   }
@@ -326,7 +322,10 @@ static void despacha(uint8_t op) {
   char arg[256];
   switch (op) {
     case 0x01:                                     // imprimir
-      if (rxAteEOT(arg, sizeof(arg))) Serial.print(arg);
+      if (rxAteEOT(arg, sizeof(arg))) {
+        Serial.print(arg);
+        respondeMemoryTop(arg);
+      }
       break;
     case 0x11: opLerArquivo();   break;
     case 0x12: opGravarArquivo();break;
@@ -353,13 +352,28 @@ static void despacha(uint8_t op) {
   }
 }
 
-static bool ehOpcodeDeProtocolo(uint8_t b) {
-  if (MODO_TERMINAL) {
-    // So os de controle, que nenhum programa imprime. CR, LF, BS e BEL nao
-    // estao na lista, entao passam como texto.
-    return b == 0x01 || b == 0x02 || (b >= 0x11 && b <= 0x16);
+// O BASIC pergunta ate onde pode usar a RAM. Respondendo Enter ele toma
+// tudo ate $FFFF e a pilha desce sobre os buffers do LOAD/SAVE, corrompendo
+// em silencio. Respondemos por voce.
+//
+// Como o texto chega um caractere por vez pela syscall 01h, o casamento e
+// feito aqui, sobre o que ja foi decodificado.
+static void respondeMemoryTop(const char *texto) {
+  static const char alvo[] = "Memory top";
+  static size_t casados = 0;
+  if (!esperandoMemoryTop) return;
+  for (const char *c = texto; *c; c++) {
+    casados = (*c == alvo[casados]) ? casados + 1 : (*c == alvo[0] ? 1 : 0);
+    if (casados == sizeof(alvo) - 1) {
+      delay(50);
+      for (const char *d = MEMORY_TOP; *d; d++) { Z80.write((uint8_t)*d); delay(3); }
+      Z80.write('\r');
+      Serial.printf("\r\n[esp32] respondi %s ao \"Memory top?\"\r\n", MEMORY_TOP);
+      esperandoMemoryTop = false;
+      casados = 0;
+      return;
+    }
   }
-  return true;
 }
 
 static void resetaZ80() {
@@ -438,32 +452,10 @@ void setup() {
 }
 
 void loop() {
-  // Da USB para o Z80: e assim que voce digita.
+  // Da USB para o Z80: e assim que voce digita. Vai cru - o bios_rx do Z80
+  // le byte a byte, sem enquadramento.
   while (Serial.available()) Z80.write((uint8_t)Serial.read());
 
-  // Do Z80: ou e um pedido, ou e texto para a tela.
-  if (Z80.available()) {
-    uint8_t b = (uint8_t)Z80.read();
-    if (ehOpcodeDeProtocolo(b)) { despacha(b); return; }
-
-    Serial.write(b);
-
-    // O BASIC acabou de perguntar "Memory top?" - respondemos por voce.
-    // Ver o comentario em RESPONDE_MEMORY_TOP: a resposta errada corrompe o
-    // LOAD/SAVE de um jeito que so aparece depois.
-    if (esperandoMemoryTop) {
-      static const char alvo[] = "Memory top";
-      static size_t casados = 0;
-      casados = (b == (uint8_t)alvo[casados]) ? casados + 1
-              : (b == (uint8_t)alvo[0] ? 1 : 0);
-      if (casados == sizeof(alvo) - 1) {
-        delay(50);
-        for (const char *c = MEMORY_TOP; *c; c++) { Z80.write((uint8_t)*c); delay(3); }
-        Z80.write('\r');
-        Serial.printf("\r\n[esp32] respondi %s ao \"Memory top?\"\r\n", MEMORY_TOP);
-        esperandoMemoryTop = false;
-        casados = 0;
-      }
-    }
-  }
+  // Do Z80 vem SEMPRE protocolo, inclusive o texto da tela (syscall 01h).
+  if (Z80.available()) despacha((uint8_t)Z80.read());
 }

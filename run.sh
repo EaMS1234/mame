@@ -6,9 +6,9 @@
 #   ./run.sh roms/meuprog.bin   -> roda o binario indicado
 #   MACHINE=8bits_32k ./run.sh  -> usa a maquina de 32k
 #   BASIC=1 ./run.sh            -> sobe o BASIC, interativo
-#   BASIC=roms/basic/demo.bas ./run.sh
+#   BASIC=roms/basic56k/demo.bas ./run.sh
 #                               -> sobe o BASIC, digita o programa e roda
-#   TERMINAL=1 ./run.sh roms/basic/basic.bin
+#   TERMINAL=1 ./run.sh roms/basic56k/basic56.bin
 #                               -> terminal puro, sem servir o protocolo
 #
 # Encerre com Ctrl+C (duas vezes seguidas, no modo BASIC).
@@ -23,7 +23,7 @@ MACHINE="${MACHINE:-8bits_56k}"
 # BASIC=1 ou BASIC=<programa.bas> troca o binario e o lado host de uma vez.
 BAS_PROG=""
 if [ -n "${BASIC:-}" ]; then
-  BIN=roms/basic/basic.bin
+  BIN=roms/basic56k/basic56.bin
   [ "$BASIC" = "1" ] || BAS_PROG="$BASIC"
   if [ -n "$BAS_PROG" ] && [ ! -f "$BAS_PROG" ]; then
     echo "[run] ERRO: programa BASIC nao encontrado: $BAS_PROG"; exit 1

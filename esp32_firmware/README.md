@@ -53,8 +53,8 @@ Formate em FAT32 e copie:
 
 | de | para |
 |---|---|
-| `roms/basic/basic.bin` | `/boot.bin`  ← **renomeie** |
-| `roms/basic/calc.bas` | `/calc.bas` |
+| `roms/basic56k/basic56.bin` | `/boot.bin`  ← **renomeie** |
+| `roms/basic56k/calc.bas` | `/calc.bas` |
 
 ## 4. Ordem para ligar (evita debugar duas coisas juntas)
 

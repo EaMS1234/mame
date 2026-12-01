@@ -185,7 +185,7 @@ class MameSerial:
                     pass
 
 
-REGIAO_BOOT = 0x2000   # $2000-$3FFF: tamanho da regiao do boot.bin no mapa de memoria
+REGIAO_BOOT = 0x4000   # $2000-$5FFF: tamanho da regiao do boot.bin (16 KiB)
 
 
 def prepare_payload(bin_path: str) -> bytes:
@@ -196,10 +196,10 @@ def prepare_payload(bin_path: str) -> bytes:
     with open(bin_path, "rb") as f:
         payload = bytearray(f.read())
 
-    # A imagem e carregada em $2000-$3FFF (8 KiB), conforme o mapa de memoria do
-    # protocolo. O bootloader calcula o endereco com "set 5,h" (um OR, nao uma
-    # soma), entao acima de 8 KiB ele graveria em enderecos errados EM SILENCIO.
-    # Barramos aqui para o erro aparecer no upload, e nao como crash misterioso.
+    # A imagem e carregada em $2000-$5FFF (16 KiB). O bootloader soma o offset
+    # ao LOAD_BASE, entao o limite agora e o tamanho da regiao e nao um truque
+    # de bits. Barramos aqui para o erro aparecer no upload, e nao como crash
+    # misterioso depois.
     magic = b"\xDE\xAD\xBE\xEF"
     if not payload.endswith(magic):
         payload.extend(magic)
@@ -210,7 +210,7 @@ def prepare_payload(bin_path: str) -> bytes:
         raise ValueError(
             f"Imagem excede {REGIAO_BOOT - 4} bytes "
             f"({len(payload) - 4} bytes + 4 de DEADBEEF = {len(payload)}): "
-            f"nao cabe na regiao $2000-$3FFF reservada ao boot.bin."
+            f"nao cabe na regiao $2000-$5FFF reservada ao boot.bin."
         )
 
     return bytes(payload)

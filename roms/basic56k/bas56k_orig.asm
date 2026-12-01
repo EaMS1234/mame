@@ -1,168 +1,179 @@
-;==================================================================================
+;==============================================================================
+;
+; The rework to support MS Basic HLOAD, RESET, MEEK, MOKE,
+; and the Z80 instruction tuning are copyright (C) 2020-23 Phillip Stevens
+;
+; This Source Code Form is subject to the terms of the Mozilla Public
+; License, v. 2.0. If a copy of the MPL was not distributed with this
+; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+;
+; The HLOAD function supports Intel HEX encoded program upload.
+; Updates LSTRAM and STRSPC, adds program origin address to USR+1.
+; It resets and clears runtime variables.
+;
+; The RESET function returns to cold start status.
+;
+; feilipu, August 2020
+;
+;==============================================================================
+;
 ; The updates to the original BASIC within this file are copyright Grant Searle
 ;
 ; You have permission to use this for NON COMMERCIAL USE ONLY
 ; If you wish to use it elsewhere, please include an acknowledgement to myself.
 ;
-; http://searle.hostei.com/grant/index.html
+; http://searle.wales/
 ;
-; eMail: home.micros01@btinternet.com
+;==============================================================================
 ;
-; If the above don't work, please perform an Internet search to see if I have
-; updated the web page hosting service.
-;
-;==================================================================================
-
 ; NASCOM ROM BASIC Ver 4.7, (C) 1978 Microsoft
 ; Scanned from source published in 80-BUS NEWS from Vol 2, Issue 3
 ; (May-June 1983) to Vol 3, Issue 3 (May-June 1984)
 ; Adapted for the freeware Zilog Macro Assembler 2.10 to produce
 ; the original ROM code (checksum A934H). PA
 ;
-; 29/03/17 - Updated to 4.7b1 after line buffer was moved further up RAM and increased from 72 to 138 characters
-; 18/04/17 - Updated to 4.7b3; testing addition of new command CLRMEM
+;==============================================================================
+
 
 ; GENERAL EQUATES
 
-CTRLC   	.EQU    	03H             	; Control "C"
-CTRLG   	.EQU    	07H             	; Control "G"
-BKSP    	.EQU    	08H             	; Back space
-CTRLO   	.EQU    	0FH             	; Control "O"
-CTRLQ		.EQU		11H		      	; Control "Q"
-CTRLR   	.EQU    	12H             	; Control "R"
-CTRLS   	.EQU    	13H             	; Control "S"
-CTRLU   	.EQU    	15H             	; Control "U"
-ESC     		.EQU    	1BH             	; Escape
-DEL     		.EQU    	7FH             	; Delete
-LINELEN	.EQU		8AH				; Maximum line length
+        DEFC    CTRLC   =   03H         ; Control "C"
+        DEFC    CTRLG   =   07H         ; Control "G"
+        DEFC    BKSP    =   08H         ; Back space
+        DEFC    LF      =   0AH         ; Line feed
+        DEFC    FF      =   0CH         ; Form feed
+        DEFC    CR      =   0DH         ; Carriage return
+        DEFC    CTRLO   =   0FH         ; Control "O"
+        DEFC    CTRLQ   =   11H         ; Control "Q"
+        DEFC    CTRLR   =   12H         ; Control "R"
+        DEFC    CTRLS   =   13H         ; Control "S"
+        DEFC    CTRLU   =   15H         ; Control "U"
+        DEFC    ESC     =   1BH         ; Escape
+        DEFC    DEL     =   7FH         ; Delete
 
 ; BASIC WORK SPACE LOCATIONS
 
-WRKSPC  .EQU    BASCLD+20D0H      ; BASIC Work space (RAM_BOTTOM is defined in minicomp.asm)
-USR     .EQU    WRKSPC+3H           ; "USR (x)" jump
-OUTSUB  .EQU    WRKSPC+6H           ; "OUT p,n"
-OTPORT  .EQU    WRKSPC+7H           ; Port (p)
-DIVSUP  .EQU    WRKSPC+9H           ; Division support routine
-DIV1    .EQU    WRKSPC+0AH           ; <- Values
-DIV2    .EQU    WRKSPC+0EH           ; <-   to
-DIV3    .EQU    WRKSPC+12H           ; <-   be
-DIV4    .EQU    WRKSPC+15H           ; <-inserted
-SEED    .EQU    WRKSPC+17H           ; Random number seed
-LSTRND  .EQU    WRKSPC+3AH           ; Last random number
-INPSUB  .EQU    WRKSPC+3EH           ; #INP (x)" Routine
-INPORT  .EQU    WRKSPC+3FH           ; PORT (x)
-NULLS   .EQU    WRKSPC+41H           ; Number of nulls
-LWIDTH  .EQU    WRKSPC+42H           ; Terminal width
-COMMAN  .EQU    WRKSPC+43H           ; Width for commas
-NULFLG  .EQU    WRKSPC+44H           ; Null after input byte flag
-CTLOFG  .EQU    WRKSPC+45H           ; Control "O" flag
-LINESC  .EQU    WRKSPC+46H           ; Lines counter
-LINESN  .EQU    WRKSPC+48H           ; Lines number
-CHKSUM  .EQU    WRKSPC+4AH           ; Array load/save check sum
-NMIFLG  .EQU    WRKSPC+4CH           ; Flag for NMI break routine
-BRKFLG  .EQU    WRKSPC+4DH           ; Break flag
-RINPUT  .EQU    WRKSPC+4EH           ; Input reflection
-POINT   .EQU    WRKSPC+51H           ; "POINT" reflection (unused)
-PSET    .EQU    WRKSPC+54H           ; "SET"   reflection
-RESET   .EQU    WRKSPC+57H           ; "RESET" reflection
-STRSPC  .EQU    WRKSPC+5AH           ; Bottom of string space
-LINEAT  .EQU    WRKSPC+5CH           ; Current line number
-BASTXT  .EQU    WRKSPC+5EH           ; Pointer to start of program
-STACK   .EQU    WRKSPC+66H           ; Initial stack
-CURPOS  .EQU    WRKSPC+0ABH          ; Character position on line
-LCRFLG  .EQU    WRKSPC+0ACH          ; Locate/Create flag
-TYPE    .EQU    WRKSPC+0ADH          ; Data type flag
-DATFLG  .EQU    WRKSPC+0AEH          ; Literal statement flag
-LSTRAM  .EQU    WRKSPC+0AFH          ; Last available RAM
-TMSTPT  .EQU    WRKSPC+0B1H          ; Temporary string pointer
-TMSTPL  .EQU    WRKSPC+0B3H          ; Temporary string pool
-TMPSTR  .EQU    WRKSPC+0BFH          ; Temporary string
-STRBOT  .EQU    WRKSPC+0C3H          ; Bottom of string space
-CUROPR  .EQU    WRKSPC+0C5H          ; Current operator in EVAL
-LOOPST  .EQU    WRKSPC+0C7H          ; First statement of loop
-DATLIN  .EQU    WRKSPC+0C9H          ; Line of current DATA item
-FORFLG  .EQU    WRKSPC+0CBH          ; "FOR" loop flag
-LSTBIN  .EQU    WRKSPC+0CCH          ; Last byte entered
-READFG  .EQU    WRKSPC+0CDH          ; Read/Input flag
-BRKLIN  .EQU    WRKSPC+0CEH          ; Line of break
-NXTOPR  .EQU    WRKSPC+0D0H          ; Next operator in EVAL
-ERRLIN  .EQU    WRKSPC+0D2H          ; Line of error
-CONTAD  .EQU    WRKSPC+0D4H          ; Where to CONTinue
-PROGND  .EQU    WRKSPC+0D6H          ; End of program
-VAREND  .EQU    WRKSPC+0D8H          ; End of variables
-ARREND  .EQU    WRKSPC+0DAH          ; End of arrays
-NXTDAT  .EQU    WRKSPC+0DCH          ; Next data item
-FNRGNM  .EQU    WRKSPC+0DEH          ; Name of FN argument
-FNARG   .EQU    WRKSPC+0E0H          ; FN argument value
-FPREG   .EQU    WRKSPC+0E4H          ; Floating point register
-FPEXP   .EQU    FPREG+3         ; Floating point exponent
-SGNRES  .EQU    WRKSPC+0E8H     ; Sign of result
-PBUFF   .EQU    WRKSPC+0E9H     ; Number print buffer
-MULVAL  .EQU    WRKSPC+0F6H     ; Multiplier
-BUFFER	.EQU	WRKSPC+0F9H		; Input buffer
-PROGST  .EQU    WRKSPC+186H     ; Start of program text area
-STLOOK  .EQU    WRKSPC+1EAH     ; Start of memory test
+        PUBLIC WRKSPC                   ; Start of BASIC RAM
+
+        DEFC    WRKSPC  =   2200H       ; <<<< BASIC Work space ** Rx buffer & Tx buffer located from 2080H **
+        DEFC    USR     =   WRKSPC+003H ; "USR (x)" jump
+        DEFC    OUTSUB  =   WRKSPC+006H ; "OUT p,n"
+        DEFC    OTPORT  =   WRKSPC+007H ; Port (p)
+        DEFC    DIVSUP  =   WRKSPC+009H ; Division support routine
+        DEFC    DIV1    =   WRKSPC+00AH ; <- Values
+        DEFC    DIV2    =   WRKSPC+00EH ; <-   to
+        DEFC    DIV3    =   WRKSPC+012H ; <-   be
+        DEFC    DIV4    =   WRKSPC+015H ; <-inserted
+        DEFC    SEED    =   WRKSPC+017H ; Random number seed
+        DEFC    LSTRND  =   WRKSPC+03AH ; Last random number
+        DEFC    INPSUB  =   WRKSPC+03EH ; #INP (x)" Routine
+        DEFC    INPORT  =   WRKSPC+03FH ; PORT (x)
+        DEFC    NULLS   =   WRKSPC+041H ; Number of nulls
+        DEFC    LWIDTH  =   WRKSPC+042H ; Terminal width
+        DEFC    COMMAN  =   WRKSPC+043H ; Width for commas
+        DEFC    NULFLG  =   WRKSPC+044H ; Null after input byte flag
+        DEFC    CTLOFG  =   WRKSPC+045H ; Control "O" flag
+        DEFC    LINESC  =   WRKSPC+046H ; Lines counter
+        DEFC    LINESN  =   WRKSPC+048H ; Lines number
+        DEFC    CHKSUM  =   WRKSPC+04AH ; Array load/save check sum
+        DEFC    NMIFLG  =   WRKSPC+04CH ; Flag for NMI break routine
+        DEFC    BRKFLG  =   WRKSPC+04DH ; Break flag
+        DEFC    RINPUT  =   WRKSPC+04EH ; Input reflection
+        DEFC    STRSPC  =   WRKSPC+051H ; Bottom of string space
+        DEFC    LINEAT  =   WRKSPC+053H ; Current line number
+        DEFC    BASTXT  =   WRKSPC+055H ; Pointer to start of program
+        DEFC    BUFFER  =   WRKSPC+058H ; Input buffer
+        DEFC    STACK   =   WRKSPC+05DH ; Initial stack
+        DEFC    CURPOS  =   WRKSPC+0A2H ; <<<< Character position on line ** Top of Loader TEMPSTACK **
+        DEFC    LCRFLG  =   WRKSPC+0A3H ; Locate/Create flag
+        DEFC    TYPE    =   WRKSPC+0A4H ; Data type flag
+        DEFC    DATFLG  =   WRKSPC+0A5H ; Literal statement flag
+        DEFC    LSTRAM  =   WRKSPC+0A6H ; Last available RAM
+        DEFC    TMSTPT  =   WRKSPC+0A8H ; Temporary string pointer
+        DEFC    TMSTPL  =   WRKSPC+0AAH ; Temporary string pool
+        DEFC    TMPSTR  =   WRKSPC+0B6H ; Temporary string
+        DEFC    STRBOT  =   WRKSPC+0BAH ; Bottom of string space
+        DEFC    CUROPR  =   WRKSPC+0BCH ; Current operator in EVAL
+        DEFC    LOOPST  =   WRKSPC+0BEH ; First statement of loop
+        DEFC    DATLIN  =   WRKSPC+0C0H ; Line of current DATA item
+        DEFC    FORFLG  =   WRKSPC+0C2H ; "FOR" loop flag
+        DEFC    LSTBIN  =   WRKSPC+0C3H ; Last byte entered
+        DEFC    READFG  =   WRKSPC+0C4H ; Read/Input flag
+        DEFC    BRKLIN  =   WRKSPC+0C5H ; Line of break
+        DEFC    NXTOPR  =   WRKSPC+0C7H ; Next operator in EVAL
+        DEFC    ERRLIN  =   WRKSPC+0C9H ; Line of error
+        DEFC    CONTAD  =   WRKSPC+0CBH ; Where to CONTinue
+        DEFC    PROGND  =   WRKSPC+0CDH ; End of program
+        DEFC    VAREND  =   WRKSPC+0CFH ; End of variables
+        DEFC    ARREND  =   WRKSPC+0D1H ; End of arrays
+        DEFC    NXTDAT  =   WRKSPC+0D3H ; Next data item
+        DEFC    FNRGNM  =   WRKSPC+0D5H ; Name of FN argument
+        DEFC    FNARG   =   WRKSPC+0D7H ; FN argument value
+        DEFC    FPREG   =   WRKSPC+0DBH ; Floating point register
+        DEFC    FPEXP   =   FPREG+3     ; Floating point exponent
+        DEFC    SGNRES  =   WRKSPC+0DFH ; Sign of result
+        DEFC    PBUFF   =   WRKSPC+0E0H ; Number print buffer
+        DEFC    MULVAL  =   WRKSPC+0EDH ; Multiplier
+        DEFC    PROGST  =   WRKSPC+0F0H ; Start of program text area
+        DEFC    STLOOK  =   WRKSPC+154H ; Start of memory test
 
 ; BASIC ERROR CODE VALUES
 
-NF      .EQU    00H             ; NEXT without FOR
-SN      .EQU    11H             ; Syntax error
-RG      .EQU    18H             ; RETURN without GOSUB
-OD      .EQU    1BH             ; Out of DATA
-FC      .EQU    1EH             ; Function call error
-OV      .EQU    21H             ; Overflow
-OM      .EQU    24H             ; Out of memory
-UL      .EQU    27H             ; Undefined line number
-BS      .EQU    2AH             ; Bad subscript
-DD      .EQU    2DH             ; Re-DIMensioned array
-DZ      .EQU    30H             ; Division by zero (/0)
-ID      .EQU    33H             ; Illegal direct
-TM      .EQU    36H             ; Type miss-match
-OS      .EQU    39H             ; Out of string space
-LS      .EQU    3CH             ; String too long
-ST      .EQU    3FH             ; String formula too complex
-CN      .EQU    42H             ; Can't CONTinue
-UF      .EQU    45H             ; UnDEFined FN function
-MO      .EQU    48H             ; Missing operand
-HX      .EQU    4BH             ; HEX error
-BN      .EQU    4EH             ; BIN error
+        PUBLIC  UFERR           ; User Function undefined (RSTnn) error
 
-        .ORG    BASCLD
+        DEFC    NF      =   00H ; NEXT without FOR
+        DEFC    SN      =   02H ; Syntax error
+        DEFC    RG      =   04H ; RETURN without GOSUB
+        DEFC    OD      =   06H ; Out of DATA
+        DEFC    FC      =   08H ; Function call error
+        DEFC    OV      =   0AH ; Overflow
+        DEFC    OM      =   0CH ; Out of memory
+        DEFC    UL      =   0EH ; Undefined line number
+        DEFC    BS      =   10H ; Bad subscript
+        DEFC    DD      =   12H ; Re-DIMensioned array
+        DEFC    DZ      =   14H ; Division by zero (/0)
+        DEFC    ID      =   16H ; Illegal direct
+        DEFC    TM      =   18H ; Type miss-match
+        DEFC    OS      =   1AH ; Out of string space
+        DEFC    LS      =   1CH ; String too long
+        DEFC    ST      =   1EH ; String formula too complex
+        DEFC    CN      =   20H ; Can't CONTinue
+        DEFC    UF      =   22H ; UnDEFined user function FN
+        DEFC    MO      =   24H ; Missing operand
+        DEFC    HX      =   26H ; HEX error
 
-COLD:   JP      STARTB          ; Jump for cold start
-WARM:   JP      WARMST          ; Jump for warm start
+; BASIC CODE COMMENCES
 
-STARTB: 
-        LD      IX,0            ; Flag cold start
-        JP      CSTART          ; Jump to initialise
+        ORG     0240H           ; <<<< Modified to allow for ACIA Tx/Rx on RST_38 (INT)
 
-        .WORD   DEINT           ; Get integer -32768 to 32767
-        .WORD   ABPASS          ; Return integer in AB
+COLD:   JP      CSTART          ; Jump in for cold start (0x0240)
+WARM:   JP      WARMST          ; Jump in for warm start (0x0243)
 
+        DEFS    5               ; pad so DEINT is 0x024B, ABPASS is 0x024D
 
+        DEFW    DEINT           ; 0x024B Get integer -32768 to 32767
+        DEFW    ABPASS          ; 0x024D Return integer in AB
+
+RESET:  RET     NZ              ; Return if any more on line
 CSTART: LD      HL,WRKSPC       ; Start of workspace RAM
         LD      SP,HL           ; Set up a temporary stack
-        JP      INITST          ; Go to initialise
+        XOR     A               ; Clear break flag
+        LD      (BRKFLG),A
 
-B_INIT: LD      DE,INITAB       ; Initialise workspace
-        LD      B,INITBE-INITAB+3; Bytes to copy
-        LD      HL,WRKSPC       ; Into workspace RAM
-COPY:   LD      A,(DE)          ; Get source
-        LD      (HL),A          ; To destination
-        INC     HL              ; Next destination
-        INC     DE              ; Next source
-        DEC     B               ; Count bytes
-        JP      NZ,COPY         ; More to move
+INIT:   LD      HL,INITAB       ; Initialise workspace
+        LD      BC,INITBE-INITAB+3  ; Bytes to copy
+        LD      DE,WRKSPC       ; Into workspace RAM
+        LDIR                    ; Copy
+        EX      DE,HL           ; End of copy destination to HL
         LD      SP,HL           ; Temporary stack
         CALL    CLREG           ; Clear registers and stack
         CALL    PRNTCRLF        ; Output CRLF
-        LD      (BUFFER+LINELEN+1),A ; Mark end of buffer
+        LD      (BUFFER+72+1),A ; Mark end of buffer
         LD      (PROGST),A      ; Initialise program area
 MSIZE:  LD      HL,MEMMSG       ; Point to message
         CALL    PRS             ; Output "Memory size"
         CALL    PROMPT          ; Get input with '?'
         CALL    GETCHR          ; Get next character
-        OR      A               ; Set flags
         JP      NZ,TSTMEM       ; If number - Test if RAM there
         LD      HL,STLOOK       ; Point to start of RAM
 MLOOP:  INC     HL              ; Next byte
@@ -194,13 +205,13 @@ SETTOP: DEC     HL              ; Back one byte
         LD      DE,STLOOK-1     ; See if enough RAM
         CALL    CPDEHL          ; Compare DE with HL
         JP      C,MSIZE         ; Ask again if not enough RAM
-        LD      DE,0-50         ; 50 Bytes string space
+        LD      DE,-50          ; 50 Bytes string space
         LD      (LSTRAM),HL     ; Save last available RAM
         ADD     HL,DE           ; Allocate string space
         LD      (STRSPC),HL     ; Save string space
         CALL    CLRPTR          ; Clear program area
         LD      HL,(STRSPC)     ; Get end of memory
-        LD      DE,0-17         ; Offset for free bytes
+        LD      DE,-17          ; Offset for free bytes
         ADD     HL,DE           ; Adjust HL
         LD      DE,PROGST       ; Start of program text
         LD      A,L             ; Get LSB
@@ -221,263 +232,254 @@ WARMST: LD      SP,STACK        ; Temporary stack
 BRKRET: CALL    CLREG           ; Clear registers and stack
         JP      PRNTOK          ; Go to get command line
 
-BFREE:  .BYTE   " Bytes free",CR,LF,0,0
+BFREE:  DEFB    " Bytes free",CR,LF,0,0
 
-SIGNON: .BYTE   "Z80 BASIC Ver 4.7b5",CR,LF
-        .BYTE   "Copyright ",40,"C",41
-        .BYTE   " 1978 Microsoft",CR,LF,0,0
+SIGNON: DEFB    "Z80 BASIC Ver 4.7c",CR,LF
+        DEFB    "Copyright ",40,"C",41
+        DEFB    " 1978 by Microsoft",CR,LF,0,0
 
-CLRMSG:	.BYTE	"Memory cleared",CR,LF,0,0
-TSTMSG:	.BYTE	"This is a test message!",CR,LF,0
-MEMMSG: .BYTE   "Memory top",0
+MEMMSG: DEFB    "Memory top",0
 
 ; FUNCTION ADDRESS TABLE
 
-FNCTAB: .WORD   SGN
-        .WORD   INT
-        .WORD   ABS
-        .WORD   USR
-        .WORD   FRE
-        .WORD   INP
-        .WORD   POS
-        .WORD   SQR
-        .WORD   RND
-        .WORD   LOG
-        .WORD   EXP
-        .WORD   COS
-        .WORD   SIN
-        .WORD   TAN
-        .WORD   ATN
-        .WORD   PEEK
-        .WORD   DEEK
-        .WORD   POINT
-        .WORD   LEN
-        .WORD   STR
-        .WORD   VAL
-        .WORD   ASC
-        .WORD   CHR
-        .WORD   HEX
-        .WORD   BIN
-		.WORD	CLRMEM
-        .WORD   LEFT
-        .WORD   RIGHT
-        .WORD   MID
+FNCTAB: DEFW    SGN
+        DEFW    INT
+        DEFW    ABS
+        DEFW    USR
+        DEFW    FRE
+        DEFW    INP
+        DEFW    POS
+        DEFW    SQR
+        DEFW    RND
+        DEFW    LOG
+        DEFW    EXP
+        DEFW    COS
+        DEFW    SIN
+        DEFW    TAN
+        DEFW    ATN
+        DEFW    PEEK
+        DEFW    DEEK
+        DEFW    LEN
+        DEFW    STR
+        DEFW    VAL
+        DEFW    ASC
+        DEFW    CHR
+        DEFW    HEX
+        DEFW    LEFT
+        DEFW    RIGHT
+        DEFW    MID
 
 ; RESERVED WORD LIST
 
-WORDS:  .BYTE   'E'+80H,"ND"
-        .BYTE   'F'+80H,"OR"
-        .BYTE   'N'+80H,"EXT"
-        .BYTE   'D'+80H,"ATA"
-        .BYTE   'I'+80H,"NPUT"
-        .BYTE   'D'+80H,"IM"
-        .BYTE   'R'+80H,"EAD"
-        .BYTE   'L'+80H,"ET"
-        .BYTE   'G'+80H,"OTO"
-        .BYTE   'R'+80H,"UN"
-        .BYTE   'I'+80H,"F"
-        .BYTE   'R'+80H,"ESTORE"
-        .BYTE   'G'+80H,"OSUB"
-        .BYTE   'R'+80H,"ETURN"
-        .BYTE   'R'+80H,"EM"
-        .BYTE   'S'+80H,"TOP"
-        .BYTE   'O'+80H,"UT"
-        .BYTE   'O'+80H,"N"
-        .BYTE   'N'+80H,"ULL"
-        .BYTE   'W'+80H,"AIT"
-        .BYTE   'D'+80H,"EF"
-        .BYTE   'P'+80H,"OKE"
-        .BYTE   'D'+80H,"OKE"
-        .BYTE   'S'+80H,"CREEN"
-        .BYTE   'L'+80H,"INES"
-        .BYTE   'C'+80H,"LS"
-        .BYTE   'W'+80H,"IDTH"
-        .BYTE   'M'+80H,"ONITOR"
-        .BYTE   'S'+80H,"ET"
-        .BYTE   'R'+80H,"ESET"
-        .BYTE   'P'+80H,"RINT"
-        .BYTE   'C'+80H,"ONT"
-        .BYTE   'L'+80H,"IST"
-        .BYTE   'C'+80H,"LEAR"
-        .BYTE   'T'+80H,"EST"
-        .BYTE   'C'+80H,"LRMEM"
-        .BYTE   'N'+80H,"EW"
-		
-        .BYTE   'T'+80H,"AB("
-        .BYTE   'T'+80H,"O"
-        .BYTE   'F'+80H,"N"
-        .BYTE   'S'+80H,"PC("
-        .BYTE   'T'+80H,"HEN"
-        .BYTE   'N'+80H,"OT"
-        .BYTE   'S'+80H,"TEP"
+WORDS:  DEFB    'E'+80H,"ND"    ; 80h
+        DEFB    'F'+80H,"OR"
+        DEFB    'N'+80H,"EXT"
+        DEFB    'D'+80H,"ATA"
+        DEFB    'I'+80H,"NPUT"
+        DEFB    'D'+80H,"IM"
+        DEFB    'R'+80H,"EAD"
+        DEFB    'L'+80H,"ET"
+        DEFB    'G'+80H,"OTO"
+        DEFB    'R'+80H,"UN"
+        DEFB    'I'+80H,"F"
+        DEFB    'R'+80H,"ESTORE"
+        DEFB    'G'+80H,"OSUB"
+        DEFB    'R'+80H,"ETURN"
+        DEFB    'R'+80H,"EM"
+        DEFB    'S'+80H,"TOP"
+        DEFB    'O'+80H,"UT"    ; 90h
+        DEFB    'O'+80H,"N"
+        DEFB    'N'+80H,"ULL"
+        DEFB    'W'+80H,"AIT"
+        DEFB    'D'+80H,"EF"
+        DEFB    'P'+80H,"OKE"
+        DEFB    'D'+80H,"OKE"
+        DEFB    'M'+80H,"OKE"
+        DEFB    'M'+80H,"EEK"
+        DEFB    'L'+80H,"INES"
+        DEFB    'C'+80H,"LS"
+        DEFB    'W'+80H,"IDTH"
+        DEFB    'M'+80H,"ONITOR"
+        DEFB    'R'+80H,"ESET"
+        DEFB    'P'+80H,"RINT"
+        DEFB    'C'+80H,"ONT"
+        DEFB    'L'+80H,"IST"   ; A0h
+        DEFB    'C'+80H,"LEAR"
+        DEFB    'H'+80H,"LOAD"
+        DEFB    'N'+80H,"EW"
 
-        .BYTE   '+'+80H
-        .BYTE   '-'+80H
-        .BYTE   '*'+80H
-        .BYTE   '/'+80H
-        .BYTE   '^'+80H
-        .BYTE   'A'+80H,"ND"
-        .BYTE   'O'+80H,"R"
-        .BYTE   '>'+80H
-        .BYTE   '='+80H
-        .BYTE   '<'+80H
+        DEFB    'T'+80H,"AB("
+        DEFB    'T'+80H,"O"
+        DEFB    'F'+80H,"N"
+        DEFB    'S'+80H,"PC("
+        DEFB    'T'+80H,"HEN"
+        DEFB    'N'+80H,"OT"
+        DEFB    'S'+80H,"TEP"
 
-        .BYTE   'S'+80H,"GN"
-        .BYTE   'I'+80H,"NT"
-        .BYTE   'A'+80H,"BS"
-        .BYTE   'U'+80H,"SR"
-        .BYTE   'F'+80H,"RE"
-        .BYTE   'I'+80H,"NP"
-        .BYTE   'P'+80H,"OS"
-        .BYTE   'S'+80H,"QR"
-        .BYTE   'R'+80H,"ND"
-        .BYTE   'L'+80H,"OG"
-        .BYTE   'E'+80H,"XP"
-        .BYTE   'C'+80H,"OS"
-        .BYTE   'S'+80H,"IN"
-        .BYTE   'T'+80H,"AN"
-        .BYTE   'A'+80H,"TN"
-        .BYTE   'P'+80H,"EEK"
-        .BYTE   'D'+80H,"EEK"
-        .BYTE   'P'+80H,"OINT"
-        .BYTE   'L'+80H,"EN"
-        .BYTE   'S'+80H,"TR$"
-        .BYTE   'V'+80H,"AL"
-        .BYTE   'A'+80H,"SC"
-        .BYTE   'C'+80H,"HR$"
-        .BYTE   'H'+80H,"EX$"
-        .BYTE   'B'+80H,"IN$"
-        .BYTE   'L'+80H,"EFT$"
-        .BYTE   'R'+80H,"IGHT$"
-        .BYTE   'M'+80H,"ID$"
-        .BYTE   80H             ; End of list marker
+        DEFB    '&'+80H
+        DEFB    '+'+80H
+        DEFB    '-'+80H
+        DEFB    '*'+80H
+        DEFB    '/'+80H
+        DEFB    '^'+80H        ; B0h
+        DEFB    'A'+80H,"ND"
+        DEFB    'O'+80H,"R"
+        DEFB    '>'+80H
+        DEFB    '='+80H
+        DEFB    '<'+80H
+
+        DEFB    'S'+80H,"GN"
+        DEFB    'I'+80H,"NT"
+        DEFB    'A'+80H,"BS"
+        DEFB    'U'+80H,"SR"
+        DEFB    'F'+80H,"RE"
+        DEFB    'I'+80H,"NP"
+        DEFB    'P'+80H,"OS"
+        DEFB    'S'+80H,"QR"
+        DEFB    'R'+80H,"ND"
+        DEFB    'L'+80H,"OG"
+        DEFB    'E'+80H,"XP"    ; C0h
+        DEFB    'C'+80H,"OS"
+        DEFB    'S'+80H,"IN"
+        DEFB    'T'+80H,"AN"
+        DEFB    'A'+80H,"TN"
+        DEFB    'P'+80H,"EEK"
+        DEFB    'D'+80H,"EEK"
+        DEFB    'L'+80H,"EN"
+        DEFB    'S'+80H,"TR$"
+        DEFB    'V'+80H,"AL"
+        DEFB    'A'+80H,"SC"
+        DEFB    'C'+80H,"HR$"
+        DEFB    'H'+80H,"EX$"
+        DEFB    'L'+80H,"EFT$"
+        DEFB    'R'+80H,"IGHT$"
+        DEFB    'M'+80H,"ID$"
+        DEFB    80H             ; End of list marker
 
 ; KEYWORD ADDRESS TABLE
 
-WORDTB: .WORD   PEND
-        .WORD   FOR
-        .WORD   NEXT
-        .WORD   DATA
-        .WORD   INPUT
-        .WORD   DIM
-        .WORD   READ
-        .WORD   LET
-        .WORD   GOTO
-        .WORD   RUN
-        .WORD   IF
-        .WORD   RESTOR
-        .WORD   GOSUB
-        .WORD   RETURN
-        .WORD   REM
-        .WORD   STOP
-        .WORD   POUT
-        .WORD   ON
-        .WORD   NULL
-        .WORD   WAIT
-        .WORD   DEF
-        .WORD   POKE
-        .WORD   DOKE
-        .WORD   REM
-        .WORD   LINES
-        .WORD   CLS
-        .WORD   WIDTH
-        .WORD   MONITR
-        .WORD   PSET
-        .WORD   RESET
-        .WORD   PRINT
-        .WORD   CONT
-        .WORD   LIST
-        .WORD   CLEAR
-        .WORD   TEST			; TEST token is directed to TEST VAR
-        .WORD   CLRMEM			; CLRMEM token is directed to CLRMEM VAR
-        .WORD   NEW
+WORDTB: DEFW    PEND
+        DEFW    FOR
+        DEFW    NEXT
+        DEFW    DATA
+        DEFW    INPUT
+        DEFW    DIM
+        DEFW    READ
+        DEFW    LET
+        DEFW    GOTO
+        DEFW    RUN
+        DEFW    IF
+        DEFW    RESTOR
+        DEFW    GOSUB
+        DEFW    RETURN
+        DEFW    REM
+        DEFW    STOP
+        DEFW    POUT
+        DEFW    ON
+        DEFW    NULL
+        DEFW    WAIT
+        DEFW    DEF
+        DEFW    POKE
+        DEFW    DOKE
+        DEFW    MOKE
+        DEFW    MEEK
+        DEFW    LINES
+        DEFW    CLS
+        DEFW    WIDTH
+        DEFW    MONITR
+        DEFW    RESET
+        DEFW    PRINT
+        DEFW    CONT
+        DEFW    LIST
+        DEFW    CLEAR
+        DEFW    HLOAD
+        DEFW    NEW
 
 ; RESERVED WORD TOKEN VALUES
 
-ZEND    .EQU    080H            ; END
-ZFOR    .EQU    081H            ; FOR
-ZDATA   .EQU    083H            ; DATA
-ZGOTO   .EQU    088H            ; GOTO
-ZGOSUB  .EQU    08CH            ; GOSUB
-ZREM    .EQU    08EH            ; REM
-ZPRINT  .EQU    09EH            ; PRINT
-ZNEW    .EQU    0A4H            ; NEW
+        DEFC    ZEND    =   080H        ; END
+        DEFC    ZFOR    =   081H        ; FOR
+        DEFC    ZDATA   =   083H        ; DATA
+        DEFC    ZGOTO   =   088H        ; GOTO
+        DEFC    ZGOSUB  =   08CH        ; GOSUB
+        DEFC    ZREM    =   08EH        ; REM
+        DEFC    ZPRINT  =   09EH        ; PRINT
+        DEFC    ZNEW    =   0A3H        ; NEW
 
-ZTAB    .EQU    0A5H            ; TAB
-ZTO     .EQU    0A6H            ; TO
-ZFN     .EQU    0A7H            ; FN
-ZSPC    .EQU    0A8H            ; SPC
-ZTHEN   .EQU    0A9H            ; THEN
-ZNOT    .EQU    0AAH            ; NOT
-ZSTEP   .EQU    0ABH            ; STEP
+        DEFC    ZTAB    =   0A4H        ; TAB
+        DEFC    ZTO     =   0A5H        ; TO
+        DEFC    ZFN     =   0A6H        ; FN
+        DEFC    ZSPC    =   0A7H        ; SPC
+        DEFC    ZTHEN   =   0A8H        ; THEN
+        DEFC    ZNOT    =   0A9H        ; NOT
+        DEFC    ZSTEP   =   0AAH        ; STEP
 
-ZPLUS   .EQU    0ACH            ; +
-ZMINUS  .EQU    0ADH            ; -
-ZTIMES  .EQU    0AEH            ; *
-ZDIV    .EQU    0AFH            ; /
-
-ZOR     .EQU    0B2H            ; OR
-ZGTR    .EQU    0B3H            ; >
-ZEQUAL  .EQU    0B4H            ; M
-ZLTH    .EQU    0B5H            ; <
-ZSGN    .EQU    0B6H            ; SGN
-
-ZPOINT  .EQU    0C7H            ; POINT
-ZLEFT   .EQU    0CDH +2         ; LEFT$
+        DEFC    ZAMP    =   0ABH        ; &
+        DEFC    ZPLUS   =   0ACH        ; +
+        DEFC    ZMINUS  =   0ADH        ; -
+        DEFC    ZTIMES  =   0AEH        ; *
+        DEFC    ZDIV    =   0AFH        ; /
+        DEFC    ZOR     =   0B2H        ; OR
+        DEFC    ZGTR    =   0B3H        ; >
+        DEFC    ZEQUAL  =   0B4H        ; =
+        DEFC    ZLTH    =   0B5H        ; <
+        DEFC    ZSGN    =   0B6H        ; SGN
+        DEFC    ZLEFT   =   0CDH        ; LEFT$
 
 ; ARITHMETIC PRECEDENCE TABLE
 
-PRITAB: .BYTE   79H             ; Precedence value
-        .WORD   PADD            ; FPREG = <last> + FPREG
+PRITAB: DEFB    79H             ; Precedence value
+        DEFW    PADD            ; FPREG = <last> + FPREG
 
-        .BYTE   79H             ; Precedence value
-        .WORD   PSUB            ; FPREG = <last> - FPREG
+        DEFB    79H             ; Precedence value
+        DEFW    PSUB            ; FPREG = <last> - FPREG
 
-        .BYTE   7CH             ; Precedence value
-        .WORD   MULT            ; PPREG = <last> * FPREG
+        DEFB    7CH             ; Precedence value
+        DEFW    MULT            ; FPREG = <last> * FPREG
 
-        .BYTE   7CH             ; Precedence value
-        .WORD   DIV             ; FPREG = <last> / FPREG
+        DEFB    7CH             ; Precedence value
+        DEFW    DIV             ; FPREG = <last> / FPREG
 
-        .BYTE   7FH             ; Precedence value
-        .WORD   POWER           ; FPREG = <last> ^ FPREG
+        DEFB    7FH             ; Precedence value
+        DEFW    POWER           ; FPREG = <last> ^ FPREG
 
-        .BYTE   50H             ; Precedence value
-        .WORD   PAND            ; FPREG = <last> AND FPREG
+        DEFB    50H             ; Precedence value
+        DEFW    PAND            ; FPREG = <last> AND FPREG
 
-        .BYTE   46H             ; Precedence value
-        .WORD   POR             ; FPREG = <last> OR FPREG
+        DEFB    46H             ; Precedence value
+        DEFW    POR             ; FPREG = <last> OR FPREG
 
 ; BASIC ERROR CODE LIST
 
-ERRORS: .BYTE   "NEXT without FOR",0    ; NEXT without FOR
-        .BYTE   "Syntax",0          ; Syntax error
-        .BYTE   "RG",0          ; RETURN without GOSUB
-        .BYTE   "OD",0          ; Out of DATA
-        .BYTE   "FC",0          ; Illegal function call
-        .BYTE   "OV",0          ; Overflow error
-        .BYTE   "OM",0          ; Out of memory
-        .BYTE   "UL",0          ; Undefined line
-        .BYTE   "BS",0          ; Bad subscript
-        .BYTE   "DD",0          ; Re-DIMensioned array
-        .BYTE   "/0",0          ; Division by zero
-        .BYTE   "ID",0          ; Illegal direct
-        .BYTE   "TM",0          ; Type mis-match
-        .BYTE   "OS",0          ; Out of string space
-        .BYTE   "LS",0          ; String too long
-        .BYTE   "ST",0          ; String formula too complex
-        .BYTE   "CN",0          ; Can't CONTinue
-        .BYTE   "UF",0          ; Undefined FN function
-        .BYTE   "MO",0          ; Missing operand
-        .BYTE   "HX",0          ; HEX error
-        .BYTE   "BN",0          ; BIN error
+ERRORS: DEFB    "NF"            ; NEXT without FOR
+        DEFB    "SN"            ; Syntax error
+        DEFB    "RG"            ; RETURN without GOSUB
+        DEFB    "OD"            ; Out of DATA
+        DEFB    "FC"            ; Illegal function call
+        DEFB    "OV"            ; Overflow error
+        DEFB    "OM"            ; Out of memory
+        DEFB    "UL"            ; Undefined line
+        DEFB    "BS"            ; Bad subscript
+        DEFB    "DD"            ; Re-DIMensioned array
+        DEFB    "/0"            ; Division by zero
+        DEFB    "ID"            ; Illegal direct
+        DEFB    "TM"            ; Type mis-match
+        DEFB    "OS"            ; Out of string space
+        DEFB    "LS"            ; String too long
+        DEFB    "ST"            ; String formula too complex
+        DEFB    "CN"            ; Can't CONTinue
+        DEFB    "UF"            ; Undefined FN function
+        DEFB    "MO"            ; Missing operand
+        DEFB    "HX"            ; HEX error
 
-; INITIALISATION TABLE -------------------------------------------------------
+; INITIALISATION TABLE --------------------------------------------------------
 
 INITAB: JP      WARMST          ; Warm start jump
         JP      FCERR           ; "USR (X)" jump (Set to Error)
+
         OUT     (0),A           ; "OUT p,n" skeleton
         RET
+
         SUB     0               ; Division support routine
         LD      L,A
         LD      A,H
@@ -488,44 +490,50 @@ INITAB: JP      WARMST          ; Warm start jump
         LD      B,A
         LD      A,0
         RET
-        .BYTE   0,0,0                   ; Random number seed table used by RND
-        .BYTE   035H,04AH,0CAH,099H     ;-2.65145E+07
-        .BYTE   039H,01CH,076H,098H     ; 1.61291E+07
-        .BYTE   022H,095H,0B3H,098H     ;-1.17691E+07
-        .BYTE   00AH,0DDH,047H,098H     ; 1.30983E+07
-        .BYTE   053H,0D1H,099H,099H     ;-2-01612E+07
-        .BYTE   00AH,01AH,09FH,098H     ;-1.04269E+07
-        .BYTE   065H,0BCH,0CDH,098H     ;-1.34831E+07
-        .BYTE   0D6H,077H,03EH,098H     ; 1.24825E+07
-        .BYTE   052H,0C7H,04FH,080H     ; Last random number
+
+        DEFB    0,0,0                   ; Random number seed
+                                        ; table used by RND
+        DEFB    035H,04AH,0CAH,099H     ;-2.65145E+07
+        DEFB    039H,01CH,076H,098H     ; 1.61291E+07
+        DEFB    022H,095H,0B3H,098H     ;-1.17691E+07
+        DEFB    00AH,0DDH,047H,098H     ; 1.30983E+07
+        DEFB    053H,0D1H,099H,099H     ;-2-01612E+07
+        DEFB    00AH,01AH,09FH,098H     ;-1.04269E+07
+        DEFB    065H,0BCH,0CDH,098H     ;-1.34831E+07
+        DEFB    0D6H,077H,03EH,098H     ; 1.24825E+07
+        DEFB    052H,0C7H,04FH,080H     ; Last random number
+
         IN      A,(0)           ; INP (x) skeleton
         RET
-        .BYTE   1               ; POS (x) number (1)
-        .BYTE   255             ; Terminal width (255 = no auto CRLF)
-        .BYTE   28              ; Width for commas (3 columns)
-        .BYTE   0               ; No nulls after input bytes
-        .BYTE   0               ; Output enabled (^O off)
-        .WORD   20              ; Initial lines counter
-        .WORD   20              ; Initial lines number
-        .WORD   0               ; Array load/save check sum
-        .BYTE   0               ; Break not by NMI
-        .BYTE   0               ; Break flag
+
+        DEFB    1               ; POS (x) number (1)
+        DEFB    255             ; Terminal width (255 = no auto CRLF)
+        DEFB    70              ; Width for commas (6 columns of 14 width)
+        DEFB    0               ; No nulls after input bytes
+        DEFB    0               ; Output enabled (^O off)
+
+        DEFW    20              ; Initial lines counter
+        DEFW    20              ; Initial lines number
+        DEFW    0               ; Array load/save check sum
+
+        DEFB    0               ; Break not by NMI
+        DEFB    0               ; Break flag
+
         JP      TTYLIN          ; Input reflection (set to TTY)
-        JP      $0000           ; POINT reflection unused
-        JP      $0000           ; SET reflection
-        JP      $0000          	; RESET reflection
-        .WORD   STLOOK          ; Temp string space
-        .WORD   -2              ; Current line number (cold)
-        .WORD   PROGST+1        ; Start of program text
-INITBE:                         
 
-; END OF INITIALISATION TABLE ---------------------------------------------------
+        DEFW    STLOOK          ; Temp string space
+        DEFW    -2              ; Current line number (cold)
+        DEFW    PROGST+1        ; Start of program text
+INITBE:
+        DEFS    3               ; Fill 3 Bytes for copy
 
-ERRMSG: .BYTE   " Error",0
-INMSG:  .BYTE   " in ",0
-ZERBYT  .EQU    $-1             ; A zero byte
-OKMSG:  .BYTE   "Ready",CR,LF,0,0
-BRKMSG: .BYTE   "Break",0
+; END OF INITIALISATION TABLE -------------------------------------------------
+
+ERRMSG: DEFB    " Error",0
+INMSG:  DEFB    " in ",0
+        DEFC    ZERBYT  =   $-1 ; A zero byte
+OKMSG:  DEFB    "Ok",CR,LF,0,0
+BRKMSG: DEFB    "Break",0
 
 BAKSTK: LD      HL,4            ; Look for "FOR" block with
         ADD     HL,SP           ; same index as specified
@@ -538,8 +546,7 @@ LOKFOR: LD      A,(HL)          ; Get block ID
         LD      B,(HL)
         INC     HL              ; Point to sign of STEP
         PUSH    HL              ; Save pointer to sign
-        LD      L,C             ; HL = address of "FOR" index
-        LD      H,B
+        LD      HL,BC           ; HL = address of "FOR" index
         LD      A,D             ; See if an index was specified
         OR      E               ; DE = 0 if no index specified
         EX      DE,HL           ; Specified index into HL
@@ -569,12 +576,12 @@ CHKSTK: PUSH    HL              ; Save code string address
         LD      B,0             ; BC = Number of levels to test
         ADD     HL,BC           ; 2 Bytes for each level
         ADD     HL,BC
-        .BYTE   3EH             ; Skip "PUSH HL"
+        DEFB    3EH             ; Skip "PUSH HL"
 ENFMEM: PUSH    HL              ; Save code string address
-        LD      A,0D0H ;LOW -48 ; 48 Bytes minimum RAM
+        LD      A,0D0H          ; 48 Bytes minimum RAM
         SUB     L
         LD      L,A
-        LD      A,0FFH; HIGH (-48) ; 48 Bytes minimum RAM
+        LD      A,0FFH          ; 48 Bytes minimum RAM
         SBC     A,H
         JP      C,OMERR         ; Not enough - ?OM Error
         LD      H,A
@@ -586,45 +593,45 @@ OMERR:  LD      E,OM            ; ?OM Error
 
 DATSNR: LD      HL,(DATLIN)     ; Get line of current DATA item
         LD      (LINEAT),HL     ; Save as current line
-SNERR:  LD      DE,SN            ; ?SN Error
-        .BYTE   01H             ; Skip "LD E,DZ"
-DZERR:  LD      DE,DZ            ; ?/0 Error
-        .BYTE   01H             ; Skip "LD E,NF"
-NFERR:  LD      DE,NF            ; ?NF Error
-        .BYTE   01H             ; Skip "LD E,DD"
-DDERR:  LD      DE,DD            ; ?DD Error
-        .BYTE   01H             ; Skip "LD E,UF"
-UFERR:  LD      DE,UF            ; ?UF Error
-        .BYTE   01H             ; Skip "LD E,OV
-OVERR:  LD      DE,OV            ; ?OV Error
-        .BYTE   01H             ; Skip "LD E,TM"
-TMERR:  LD      DE,TM            ; ?TM Error
+SNERR:  LD      E,SN            ; ?SN Error
+        DEFB    01H             ; Skip "LD E,DZ"
+DZERR:  LD      E,DZ            ; ?/0 Error
+        DEFB    01H             ; Skip "LD E,NF"
+NFERR:  LD      E,NF            ; ?NF Error
+        DEFB    01H             ; Skip "LD E,DD"
+DDERR:  LD      E,DD            ; ?DD Error
+        DEFB    01H             ; Skip "LD E,UF"
+UFERR:  LD      E,UF            ; ?UF Error
+        DEFB    01H             ; Skip "LD E,OV
+OVERR:  LD      E,OV            ; ?OV Error
+        DEFB    01H             ; Skip "LD E,TM"
+TMERR:  LD      E,TM            ; ?TM Error
+        DEFB    01H             ; Skip "LD E,HX"
+HXERR:  LD      E,HX            ; ?HEX Error
 
-ERROR:  
-		CALL    CLREG           	; Clear registers and stack
-        LD      	(CTLOFG),A      	; Enable output (A is 0)
-        CALL    STTLIN          	; Start new line
-        LD      	HL,ERRORS   	; Point to error codes
-        ADD     HL,DE           		; Offset to correct error code
-        LD      	A,(HL)          		; First character
-PRTERR: 
-		CALL    OUTC            	; Output it
-		INC		HL					; Get next character
-		LD      	A,(HL)				; Load next character
-		CP		EOS              	; Is it $00 ?
-		JP		NZ,PRTERR		; Not $00, loop and print
-        LD      	HL,ERRMSG   	; "Error" message
-ERRIN:  
-		CALL    PRS             ; Output message
-        LD      	HL,(LINEAT)     ; Get line of error
-        LD      	DE,-2           ; Cold start error if -2
+ERROR:  CALL    CLREG           ; Clear registers and stack
+        LD      (CTLOFG),A      ; Enable output (A is 0)
+        CALL    STTLIN          ; Start new line
+        LD      HL,ERRORS       ; Point to error codes
+        LD      D,A             ; D = 0 (A is 0)
+        LD      A,'?'
+        CALL    OUTC            ; Output '?'
+        ADD     HL,DE           ; Offset to correct error code
+        LD      A,(HL)          ; First character
+        CALL    OUTC            ; Output it
+        CALL    GETCHR          ; Get next character
+        CALL    OUTC            ; Output it
+        LD      HL,ERRMSG       ; "Error" message
+ERRIN:  CALL    PRS             ; Output message
+        LD      HL,(LINEAT)     ; Get line of error
+        LD      DE,-2           ; Cold start error if -2
         CALL    CPDEHL          ; See if cold start error
-        JP      	Z,CSTART        ; Cold start error - Restart
-        LD      	A,H             ; Was it a direct error?
-        AND    	L               ; Line = -1 if direct error
-        INC     	A
+        JP      Z,CSTART        ; Cold start error - Restart
+        LD      A,H             ; Was it a direct error?
+        AND     L               ; Line = -1 if direct error
+        INC     A
         CALL    NZ,LINEIN       ; No - output line of error
-        .BYTE   3EH             ; Skip "POP BC"
+        DEFB    3EH             ; Skip "POP BC"
 POPNOK: POP     BC              ; Drop address in input buffer
 
 PRNTOK: XOR     A               ; Output "Ok" and get command
@@ -634,11 +641,9 @@ PRNTOK: XOR     A               ; Output "Ok" and get command
         CALL    PRS             ; Output "Ok"
 GETCMD: LD      HL,-1           ; Flag direct mode
         LD      (LINEAT),HL     ; Save as current line
-        CALL    GETLIN          ; Get an input line
+        CALL    RINPUT          ; Get an input line
         JP      C,GETCMD        ; Get line again if break
         CALL    GETCHR          ; Get first character
-        INC     A               ; Test if end of line
-        DEC     A               ; Without affecting Carry
         JP      Z,GETCMD        ; Nothing entered - Get another
         PUSH    AF              ; Save Carry status
         CALL    ATOH            ; Get line number into DE
@@ -653,8 +658,7 @@ GETCMD: LD      HL,-1           ; Flag direct mode
         XOR     A
         LD      (LSTBIN),A      ; Clear last byte input
         CALL    GETCHR          ; Get next character
-        OR      A               ; Set flags
-        PUSH    AF              ; And save them
+        PUSH    AF              ; Save flags
         CALL    SRCHLN          ; Search for line number in DE
         JP      C,LINFND        ; Jump if line found
         POP     AF              ; Get status
@@ -671,8 +675,7 @@ SFTPRG: LD      A,(DE)          ; Shift rest of program down
         INC     DE              ; Next source
         CALL    CPDEHL          ; All done?
         JP      NZ,SFTPRG       ; More to do
-        LD      H,B             ; HL - New end of program
-        LD      L,C
+        LD      HL,BC           ; HL - New end of program
         LD      (PROGND),HL     ; Update end of program
 
 INEWLN: POP     DE              ; Get address of line,
@@ -705,8 +708,7 @@ MOVBUF: LD      A,(DE)          ; Get source
 SETPTR: CALL    RUNFST          ; Set line pointers
         INC     HL              ; To LSB of pointer
         EX      DE,HL           ; Address to DE
-PTRLP:  LD      H,D             ; Address to HL
-        LD      L,E
+PTRLP:  LD      HL,DE           ; Address to HL
         LD      A,(HL)          ; Get LSB of pointer
         INC     HL              ; To MSB of pointer
         OR      (HL)            ; Compare with MSB pointer
@@ -725,8 +727,7 @@ FNDEND: CP      (HL)            ; Found end of line?
         JP      PTRLP           ; Do next line
 
 SRCHLN: LD      HL,(BASTXT)     ; Start of program text
-SRCHLP: LD      B,H             ; BC = Address to look at
-        LD      C,L
+SRCHLP: LD      BC,HL           ; BC = Address to look at
         LD      A,(HL)          ; Get address of next line
         INC     HL
         OR      (HL)            ; End of program found?
@@ -739,8 +740,7 @@ SRCHLP: LD      B,H             ; BC = Address to look at
         LD      H,(HL)          ; Get MSB of line number
         LD      L,A
         CALL    CPDEHL          ; Compare with line in DE
-        LD      H,B             ; HL = Start of this line
-        LD      L,C
+        LD      HL,BC           ; HL = Start of this line
         LD      A,(HL)          ; Get LSB of next line address
         INC     HL
         LD      H,(HL)          ; Get MSB of next line address
@@ -773,7 +773,7 @@ INTVAR: LD      (BRKLIN),HL     ; Initialise RUN variables
         LD      (ARREND),HL     ; Clear arrays
 
 CLREG:  POP     BC              ; Save return address
-        LD      HL,(STRSPC)     ; Get end of working RAN
+        LD      HL,(STRSPC)     ; Get end of working RAM
         LD      SP,HL           ; Set stack
         LD      HL,TMSTPL       ; Temporary string pool
         LD      (TMSTPT),HL     ; Reset temporary string ptr
@@ -816,7 +816,7 @@ CRNCLP: LD      A,(HL)          ; Get byte
         LD      A,(HL)          ; Get byte again
         CP      '0'             ; Is it less than '0'
         JP      C,FNDWRD        ; Yes - Look for reserved words
-        CP      60; ";"+1           ; Is it "0123456789:;" ?
+        CP      60              ; ';'+1 Is it "0123456789:;" ?
         JP      C,MOVDIR        ; Yes - copy it direct
 FNDWRD: PUSH    DE              ; Look for reserved words
         LD      DE,WORDS-1      ; Point to table
@@ -830,14 +830,14 @@ FNDWRD: PUSH    DE              ; Look for reserved words
         CP      'z'+1           ; Greater than 'z' ?
         JP      NC,SEARCH       ; Yes - search for words
         AND     01011111B       ; Force upper case
-        LD      (HL),A          ; Replace char with uppercase version
+        LD      (HL),A          ; Replace byte
 SEARCH: LD      C,(HL)          ; Search for a word
         EX      DE,HL
 GETNXT: INC     HL              ; Get next reserved word
         OR      (HL)            ; Start of word?
         JP      P,GETNXT        ; No - move on
         INC     B               ; Increment token value
-        LD      A, (HL)         ; Get byte from table
+        LD      A,(HL)          ; Get byte from table
         AND     01111111B       ; Strip bit 7
         RET     Z               ; Return if end of list
         CP      C               ; Same character as in buffer?
@@ -910,32 +910,24 @@ DODEL:  LD      A,(NULFLG)      ; Get null flag status
         LD      (NULFLG),A      ; Zero null flag
         JP      NZ,ECHDEL       ; Set - Echo it
         DEC     B               ; Decrement length
-        JP      Z,GETLIN        ; Get line again if empty
+        JP      Z,RINPUT        ; Get line again if empty
         CALL    OUTC            ; Output null character
-        ;.BYTE   3EH              Skip "DEC B"
-		JP		ECHJP
+        DEFB    3EH             ; Skip "DEC B"
 ECHDEL: DEC     B               ; Count bytes in buffer
-ECHJP:  DEC     HL              ; Back space buffer
+        DEC     HL              ; Back space buffer
         JP      Z,OTKLN         ; No buffer - Try again
-        ;LD      A,(HL)           Get deleted byte
-		;CALL	 OUTC			  Echo it
-		LD      A,8          	; Set delete char
-		CALL    OUTC            ; Echo it
-		LD		A,' '			; Rubout
-		CALL    OUTC            ; Echo it
-		LD		A,8				; Backspace
+        LD      A,(HL)          ; Get deleted byte
         CALL    OUTC            ; Echo it
         JP      MORINP          ; Get more input
 
-DELCHR: DEC     B               ; Count bytes in buffer
+DELCHR: CALL    OUTC            ; Output character in A
         DEC     HL              ; Back space buffer
-        CALL    OUTC            ; Output character in A
+        DEC     B               ; Count bytes in buffer
         JP      NZ,MORINP       ; Not end - Get more
 OTKLN:  CALL    OUTC            ; Output character in A
 KILIN:  CALL    PRNTCRLF        ; Output CRLF
-        JP      TTYLIN          ; Get line again
+        JP      RINPUT          ; Get line again
 
-GETLIN:
 TTYLIN: LD      HL,BUFFER       ; Get a line by character
         LD      B,1             ; Set buffer as empty
         XOR     A
@@ -985,7 +977,7 @@ PROCES: LD      A,C             ; Get character
 PUTBUF: CP      ' '             ; Is it a control code?
         JP      C,MORINP        ; Yes - Ignore
 PUTCTL: LD      A,B             ; Get number of bytes in buffer
-        CP      LINELEN+1    ; Test for line overflow
+        CP      72+1            ; Test for line overflow
         LD      A,CTRLG         ; Set a bell
         JP      NC,OUTNBS       ; Ring bell if buffer full
         LD      A,C             ; Get character
@@ -1036,10 +1028,12 @@ INCLEN: INC     A               ; Move on one character
         LD      (CURPOS),A      ; Save new position
 DINPOS: POP     AF              ; Restore character
         POP     BC              ; Restore buffer length
-        CALL    MONOUT          ; Send it
-        RET
+        JP      $0008           ; Send it via RST 08
 
-CLOTST: CALL    GETINP          ; Get input character
+OUTNCR: CALL    OUTC            ; Output character in A
+        JP      PRNTCRLF        ; Output CRLF
+
+CLOTST: RST     10H             ; Get input character
         AND     01111111B       ; Strip bit 7
         CP      CTRLO           ; Is it control "O"?
         RET     NZ              ; No don't flip flag
@@ -1106,18 +1100,18 @@ SETLIN: PUSH    HL              ; Set up LINES counter
         RET
 
 COUNT:  PUSH    HL              ; Save code string address
-        PUSH    DE
+        PUSH    BC
         LD      HL,(LINESC)     ; Get LINES counter
-        LD      DE,-1
-        ADC     HL,DE           ; Decrement
+        LD      BC,1
+        SBC     HL,BC           ; Decrement
         LD      (LINESC),HL     ; Put it back
-        POP     DE
+        POP     BC
         POP     HL              ; Restore code string address
         RET     P               ; Return if more lines to go
         PUSH    HL              ; Save code string address
         LD      HL,(LINESN)     ; Get LINES number
         LD      (LINESC),HL     ; Reset LINES counter
-        CALL    GETINP          ; Get input character
+        RST     10H             ; Get input character
         CP      CTRLC           ; Is it control "C"?
         JP      Z,RSLNBK        ; Yes - Reset LINES and break
         POP     HL              ; Restore code string address
@@ -1166,11 +1160,10 @@ FORFND: EX      DE,HL           ; Code string address to HL
         EX      (SP),HL         ; Save and restore code string
         CALL    TSTNUM          ; Make sure it's a number
         CALL    CHKSYN          ; Make sure "TO" is next
-        .BYTE   ZTO          ; "TO" token
+        DEFB    ZTO             ; "TO" token
         CALL    GETNUM          ; Get "TO" expression value
-        PUSH    HL              ; Save code string address
-        CALL    BCDEFP          ; Move "TO" value to BCDE
-        POP     HL              ; Restore code string address
+        LD      DE,(FPREG)      ; Move "TO" value to BCDE
+        LD      BC,(FPREG+2)
         PUSH    BC              ; Save "TO" value in block
         PUSH    DE
         LD      BC,8100H        ; BCDE - 1 (default STEP)
@@ -1182,10 +1175,9 @@ FORFND: EX      DE,HL           ; Code string address to HL
         JP      NZ,SAVSTP       ; No STEP given - Default to 1
         CALL    GETCHR          ; Jump over "STEP" token
         CALL    GETNUM          ; Get step value
-        PUSH    HL              ; Save code string address
-        CALL    BCDEFP          ; Move STEP to BCDE
+        LD      DE,(FPREG)      ; Move STEP to BCDE
+        LD      BC,(FPREG+2)
         CALL    TSTSGN          ; Test sign of FPREG
-        POP     HL              ; Restore code string address
 SAVSTP: PUSH    BC              ; Save the STEP value in block
         PUSH    DE
         PUSH    AF              ; Save sign of STEP
@@ -1213,9 +1205,7 @@ RUNCNT: CALL    TSTBRK          ; Execution driver - Test break
         LD      E,(HL)          ; Get LSB of line number
         INC     HL
         LD      D,(HL)          ; Get MSB of line number
-        EX      DE,HL           ; Line number to HL
-        LD      (LINEAT),HL     ; Save as current line number
-        EX      DE,HL           ; Line number back to DE
+        LD      (LINEAT),DE     ; Save as current line number
 EXCUTE: CALL    GETCHR          ; Get key word
         LD      DE,RUNCNT       ; Where to RETurn to
         PUSH    DE              ; Save for RETurn
@@ -1255,8 +1245,7 @@ RESTOR: EX      DE,HL           ; Save code string address
         CALL    ATOH            ; Get line number to DE
         PUSH    HL              ; Save code string address
         CALL    SRCHLN          ; Search for line number in DE
-        LD      H,B             ; HL = Address of line
-        LD      L,C
+        LD      HL,BC           ; HL = Address of line
         POP     DE              ; Restore code string address
         JP      NC,ULERR        ; ?UL Error if not found
 RESTNL: DEC     HL              ; Byte before DATA statement
@@ -1266,12 +1255,13 @@ UPDATA: LD      (NXTDAT),HL     ; Update DATA pointer
 
 
 TSTBRK: RST     18H             ; Check input status
+        OR      A               ; Check count Zero
         RET     Z               ; No key, go back
         RST     10H             ; Get the key into A
         CP      ESC             ; Escape key?
-        JR      Z,BRK           ; Yes, break
+        JP      Z,BRK           ; Yes, break
         CP      CTRLC           ; <Ctrl-C>
-        JR      Z,BRK           ; Yes, break
+        JP      Z,BRK           ; Yes, break
         CP      CTRLS           ; Stop scrolling?
         RET     NZ              ; Other key, ignore
 
@@ -1280,18 +1270,18 @@ STALL:  RST     10H             ; Wait for key
         CP      CTRLQ           ; Resume scrolling?
         RET      Z              ; Release the chokehold
         CP      CTRLC           ; Second break?
-        JR      Z,STOP          ; Break during hold exits prog
-        JR      STALL           ; Loop until <Ctrl-Q> or <brk>
+        JP      Z,STOP          ; Break during hold exits prog
+        JP      STALL           ; Loop until <Ctrl-Q> or <brk>
 
-BRK     LD      A,$FF           ; Set BRKFLG
+BRK:    LD      A,$FF           ; Set BRKFLG
         LD      (BRKFLG),A      ; Store it
 
 
 STOP:   RET     NZ              ; Exit if anything else
-        .BYTE   0F6H            ; Flag "STOP"
+        DEFB    0F6H            ; Flag "STOP"
 PEND:   RET     NZ              ; Exit if anything else
         LD      (BRKLIN),HL     ; Save point of break
-        .BYTE   21H             ; Skip "OR 11111111B"
+        DEFB    21H             ; Skip "OR 11111111B"
 INPBRK: OR      11111111B       ; Flag "Break" wanted
         POP     BC              ; Return not needed and more
 ENDPRG: LD      HL,(LINEAT)     ; Get current line number
@@ -1314,7 +1304,7 @@ NOLIN:  XOR     A
 CONT:   LD      HL,(CONTAD)     ; Get CONTinue address
         LD      A,H             ; Is it zero?
         OR      L
-        LD      DE,CN            ; ?CN Error
+        LD      E,CN            ; ?CN Error
         JP      Z,ERROR         ; Yes - output "?CN Error"
         EX      DE,HL           ; Save code string address
         LD      HL,(ERRLIN)     ; Get line of last break
@@ -1326,7 +1316,6 @@ NULL:   CALL    GETINT          ; Get integer 0-255
         RET     NZ              ; Return if bad value
         LD      (NULLS),A       ; Set nulls number
         RET
-
 
 ACCSUM: PUSH    HL              ; Save address in array
         LD      HL,(CHKSUM)     ; Get check sum
@@ -1370,8 +1359,7 @@ GTLNLP: CALL    GETCHR          ; Get next character
         LD      HL,65529/10     ; Largest number 65529
         CALL    CPDEHL          ; Number in range?
         JP      C,SNERR         ; No - ?SN Error
-        LD      H,D             ; HL = Number
-        LD      L,E
+        LD      HL,DE           ; HL = Number
         ADD     HL,DE           ; Times 2
         ADD     HL,HL           ; Times 4
         ADD     HL,DE           ; Times 5
@@ -1394,7 +1382,7 @@ CLEAR:  JP      Z,INTVAR        ; Just "CLEAR" Keep parameters
         JP      Z,STORED        ; No value given - Use stored
         POP     HL              ; Restore code string address
         CALL    CHKSYN          ; Check for comma
-        .BYTE      ','
+        DEFB    ','
         PUSH    DE              ; Save number
         CALL    POSINT          ; Get integer 0 to 32767
         DEC     HL              ; Cancel increment
@@ -1448,8 +1436,7 @@ GOTO:   CALL    ATOH            ; ASCII number to DE binary
         INC     HL              ; Start of next line
         CALL    C,SRCHLP        ; Line is after current line
         CALL    NC,SRCHLN       ; Line is before current line
-        LD      H,B             ; Set up code string address
-        LD      L,C
+        LD      HL,BC           ; Set up code string address
         DEC     HL              ; Incremented after
         RET     C               ; Line found
 ULERR:  LD      E,UL            ; ?UL Error
@@ -1473,10 +1460,10 @@ RETURN: RET     NZ              ; Return if not just RETURN
         JP      NZ,POPNOK       ; Yes - Go to command mode
 RETLIN: LD      HL,RUNCNT       ; Execution driver loop
         EX      (SP),HL         ; Into stack - Code string out
-        .BYTE      3EH             ; Skip "POP HL"
+        DEFB    3EH             ; Skip "POP HL"
 NXTDTA: POP     HL              ; Restore code string address
 
-DATA:   .BYTE      01H,3AH         ; ':' End of statement
+DATA:   DEFB    01H,3AH         ; ':' End of statement
 REM:    LD      C,0             ; 00  End of statement
         LD      B,0
 NXTSTL: LD      A,C             ; Statement and byte
@@ -1494,7 +1481,7 @@ NXTSTT: LD      A,(HL)          ; Get byte
 
 LET:    CALL    GETVAR          ; Get variable name
         CALL    CHKSYN          ; Make sure "=" follows
-        .BYTE      ZEQUAL          ; "=" token
+        DEFB    ZEQUAL          ; "=" token
         PUSH    DE              ; Save address of variable
         LD      A,(TYPE)        ; Get data type
         PUSH    AF              ; Save type
@@ -1523,19 +1510,28 @@ LETSTR: PUSH    HL              ; Save address of string var
         LD      HL,TMPSTR       ; Temporary string pool
         CALL    CPDEHL          ; Is string in temporary pool?
         JP      NC,MVSTPT       ; No - Set up pointer
-        .BYTE   3EH             ; Skip "POP DE"
+        DEFB    3EH             ; Skip "POP DE"
 CRESTR: POP     DE              ; Restore address of string
         CALL    BAKTMP          ; Back to last tmp-str entry
         EX      DE,HL           ; Address of string entry
         CALL    SAVSTR          ; Save string in string area
 MVSTPT: CALL    BAKTMP          ; Back to last tmp-str entry
         POP     HL              ; Get string pointer
-        CALL    DETHL4          ; Move string pointer to var
+        EX      DE,HL           ; Move string pointer to var
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         POP     HL              ; Restore code string address
         RET
 
 LETNUM: PUSH    HL              ; Save address of variable
-        CALL    FPTHL           ; Move value to variable
+        LD      DE,FPREG        ; Move FPREG to variable
+        EX      DE,HL
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         POP     DE              ; Restore address of variable
         POP     HL              ; Restore code string address
         RET
@@ -1546,7 +1542,7 @@ ON:     CALL    GETINT          ; Get integer 0-255
         CP      ZGOSUB          ; "GOSUB" token?
         JP      Z,ONGO          ; Yes - Find line number
         CALL    CHKSYN          ; Make sure it's "GOTO"
-        .BYTE   ZGOTO           ; "GOTO" token
+        DEFB    ZGOTO           ; "GOTO" token
         DEC     HL              ; Cancel increment
 ONGO:   LD      C,E             ; Integer of branch value
 ONGOLP: DEC     C               ; Count branches
@@ -1562,7 +1558,7 @@ IF:     CALL    EVAL            ; Evaluate expression
         CP      ZGOTO           ; "GOTO" token?
         JP      Z,IFGO          ; Yes - Get line
         CALL    CHKSYN          ; Make sure it's "THEN"
-        .BYTE      ZTHEN           ; "THEN" token
+        DEFB    ZTHEN           ; "THEN" token
         DEC     HL              ; Cancel increment
 IFGO:   CALL    TSTNUM          ; Make sure it's numeric
         CALL    TSTSGN          ; Test state of expression
@@ -1582,7 +1578,7 @@ PRNTLP: RET     Z               ; End of list - Exit
         PUSH    HL              ; Save code string address
         CP      ','             ; Comma?
         JP      Z,DOCOM         ; Yes - Move to next zone
-        CP      59 ;";"         ; Semi-colon?
+        CP      59              ; ';' Semi-colon?
         JP      Z,NEXITM        ; Do semi-colon routine
         POP     BC              ; Code string address to BC
         CALL    EVAL            ; Evaluate expression
@@ -1648,7 +1644,7 @@ ZONELP: SUB     14              ; Next zone of 14 characters
 DOTAB:  PUSH    AF              ; Save token
         CALL    FNDNUM          ; Evaluate expression
         CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE   ")"
+        DEFB    ")"
         DEC     HL              ; Back space on to ")"
         POP     AF              ; Restore token
         SUB     ZSPC            ; Was it "SPC(" ?
@@ -1668,7 +1664,7 @@ NEXITM: POP     HL              ; Restore code string address
         CALL    GETCHR          ; Get next character
         JP      PRNTLP          ; More to print
 
-REDO:   .BYTE   "?Redo from start",CR,LF,0
+REDO:   DEFB    "?Redo from start",CR,LF,0
 
 BADINP: LD      A,(READFG)      ; READ or INPUT?
         OR      A
@@ -1686,10 +1682,10 @@ INPUT:  CALL    IDTEST          ; Test for illegal direct
         JP      NZ,NOPMPT       ; No prompt - get input
         CALL    QTSTR           ; Get string terminated by '"'
         CALL    CHKSYN          ; Check for ';' after prompt
-        .BYTE   ';'
+        DEFB    ';'
         PUSH    HL              ; Save code string address
         CALL    PRS1            ; Output prompt string
-        .BYTE   3EH             ; Skip "PUSH HL"
+        DEFB    3EH             ; Skip "PUSH HL"
 NOPMPT: PUSH    HL              ; Save code string address
         CALL    PROMPT          ; Get input with "? " prompt
         POP     BC              ; Restore code string address
@@ -1705,14 +1701,14 @@ NOPMPT: PUSH    HL              ; Save code string address
 
 READ:   PUSH    HL              ; Save code string address
         LD      HL,(NXTDAT)     ; Next DATA statement
-        .BYTE   0F6H            ; Flag "READ"
+        DEFB    0F6H            ; Flag "READ"
 NXTITM: XOR     A               ; Flag "INPUT"
         LD      (READFG),A      ; Save "READ"/"INPUT" flag
         EX      (SP),HL         ; Get code str' , Save pointer
         JP      GTVLUS          ; Get values
 
 NEDMOR: CALL    CHKSYN          ; Check for comma between items
-        .BYTE      ','
+        DEFB    ','
 GTVLUS: CALL    GETVAR          ; Get variable name
         EX      (SP),HL         ; Save code str" , Get pointer
         PUSH    DE              ; Save variable address
@@ -1760,7 +1756,12 @@ STRENT: CALL    DTSTR           ; Get string terminated by D
 INPBIN: CALL    GETCHR          ; Get next character
         CALL    ASCTFP          ; Convert ASCII to FP number
         EX      (SP),HL         ; Save input ptr, Get var addr
-        CALL    FPTHL           ; Move FPREG to variable
+        LD      DE,FPREG        ; Move FPREG to variable
+        EX      DE,HL
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         POP     HL              ; Restore input pointer
 LTSTND: DEC     HL              ; DEC 'cos GETCHR INCs
         CALL    GETCHR          ; Get next character
@@ -1783,7 +1784,7 @@ MORDT:  EX      (SP),HL         ; Get code string address
         POP     HL              ; Restore code string address
         RET
 
-EXTIG:  .BYTE   "?Extra ignored",CR,LF,0
+EXTIG:  DEFB    "?Extra ignored",CR,LF,0
 
 FDTLP:  CALL    DATA            ; Get next statement
         OR      A               ; End of line?
@@ -1798,9 +1799,7 @@ FDTLP:  CALL    DATA            ; Get next statement
         LD      E,(HL)          ; LSB of line number
         INC     HL
         LD      D,(HL)          ; MSB of line number
-        EX      DE,HL
-        LD      (DATLIN),HL     ; Set line of current DATA item
-        EX      DE,HL
+        LD      (DATLIN),DE     ; Set line of current DATA item
 FANDT:  CALL    GETCHR          ; Get next character
         CP      ZDATA           ; "DATA" token
         JP      NZ,FDTLP        ; No "DATA" - Keep looking
@@ -1817,12 +1816,20 @@ NEXT1:  CALL    NZ,GETVAR       ; Get index address
         INC     HL
         PUSH    AF              ; Save sign of STEP
         PUSH    DE              ; Save index address
-        CALL    PHLTFP          ; Move index value to FPREG
+        LD      DE,FPREG        ; Move index value to FPREG
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         EX      (SP),HL         ; Save address of TO value
         PUSH    HL              ; Save address of index
         CALL    ADDPHL          ; Add STEP to index value
-        POP     HL              ; Restore address of index
-        CALL    FPTHL           ; Move value to index variable
+        POP     DE              ; Restore address of index
+        LD      HL,FPREG        ; Move FPREG to index variable
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         POP     HL              ; Restore address of TO value
         CALL    LOADFP          ; Move TO value to BCDE
         PUSH    HL              ; Save address of line of FOR
@@ -1834,8 +1841,7 @@ NEXT1:  CALL    NZ,GETVAR       ; Get index address
         JP      Z,KILFOR        ; Loop finished - Terminate it
         EX      DE,HL           ; Loop statement line number
         LD      (LINEAT),HL     ; Set loop line number
-        LD      L,C             ; Set code string to loop
-        LD      H,B
+        LD      HL,BC           ; Set code string to loop
         JP      PUTFID          ; Put back "FOR" and continue
 
 KILFOR: LD      SP,HL           ; Remove "FOR" block
@@ -1848,7 +1854,7 @@ KILFOR: LD      SP,HL           ; Remove "FOR" block
 ; < will not RETurn to here , Exit to RUNCNT or Loop >
 
 GETNUM: CALL    EVAL            ; Get a numeric expression
-TSTNUM: .BYTE      0F6H            ; Clear carry (numeric)
+TSTNUM: DEFB    0F6H            ; Clear carry (numeric)
 TSTSTR: SCF                     ; Set carry (string)
 CHKTYP: LD      A,(TYPE)        ; Check types match
         ADC     A,A             ; Expected + actual
@@ -1857,7 +1863,7 @@ CHKTYP: LD      A,(TYPE)        ; Check types match
         JP      TMERR           ; Different types - Error
 
 OPNPAR: CALL    CHKSYN          ; Make sure "(" follows
-        .BYTE   "("
+        DEFB    "("
 EVAL:   DEC     HL              ; Evaluate expression & save
         LD      D,0             ; Precedence value
 EVAL1:  PUSH    DE              ; Save precedence
@@ -1881,7 +1887,7 @@ RLTLP:  SUB     ZGTR            ; ">" Token
         XOR     D               ; <- combinations of < = >
         CP      D               ; <- by combining last token
         LD      D,A             ; <- with current one
-        JP      C,SNERR         ; Error if "<<' '==" or ">>"
+        JP      C,SNERR         ; Error if "<<" "==" or ">>"
         LD      (CUROPR),HL     ; Save address of current token
         CALL    GETCHR          ; Get next character
         JP      RLTLP           ; Treat the two as one
@@ -1916,11 +1922,10 @@ FOPRND: LD      A,D             ; < = > found ?
 STKTHS: PUSH    BC              ; Save last precedence & token
         LD      BC,EVAL3        ; Where to go on prec' break
         PUSH    BC              ; Save on stack for return
-        LD      B,E             ; Save operator
-        LD      C,D             ; Save precedence
-        CALL    STAKFP          ; Move value to stack
-        LD      E,B             ; Restore operator
-        LD      D,C             ; Restore precedence
+        LD      BC,(FPREG)      ; LSB,NLSB of FPREG
+        PUSH    BC              ; Stack them
+        LD      BC,(FPREG+2)    ; MSB and exponent of FPREG
+        PUSH    BC              ; Stack them
         LD      C,(HL)          ; Get LSB of routine address
         INC     HL
         LD      B,(HL)          ; Get MSB of routine address
@@ -1937,16 +1942,7 @@ OPRND:  XOR     A               ; Get operand routine
         JP      C,ASCTFP        ; Number - Get value
         CALL    CHKLTR          ; See if a letter
         JP      NC,CONVAR       ; Letter - Find variable
-        CP		'&'				; &H = HEX, &B = BINARY
-        JR		NZ, NOTAMP
-        CALL    GETCHR          ; Get next character
-        CP      'H'             ; Hex number indicated? [function added]
-        JP      Z,HEXTFP        ; Convert Hex to FPREG
-        CP      'B'             ; Binary number indicated? [function added]
-        JP      Z,BINTFP        ; Convert Bin to FPREG
-        LD      E,SN            ; If neither then a ?SN Error
-        JP      Z,ERROR         ; 
-NOTAMP: CP      ZPLUS           ; '+' Token ?
+        CP      ZPLUS           ; '+' Token ?
         JP      Z,OPRND         ; Yes - Look for operand
         CP      '.'             ; '.' ?
         JP      Z,ASCTFP        ; Yes - Create FP number
@@ -1958,11 +1954,13 @@ NOTAMP: CP      ZPLUS           ; '+' Token ?
         JP      Z,EVNOT         ; Yes - Eval NOT expression
         CP      ZFN             ; "FN" Token ?
         JP      Z,DOFN          ; Yes - Do FN routine
+        CP      ZAMP            ; &H = HEX
+        JP      Z,HEXTFP        ; Convert Hex to FPREG
         SUB     ZSGN            ; Is it a function?
         JP      NC,FNOFST       ; Yes - Evaluate function
 EVLPAR: CALL    OPNPAR          ; Evaluate expression in "()"
         CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE   ")"
+        DEFB    ")"
         RET
 
 MINUS:  LD      D,7DH           ; '-' precedence
@@ -1994,7 +1992,7 @@ FNOFST: LD      B,0             ; Get address of function
         JP      C,FNVAL         ; No - Do function
         CALL    OPNPAR          ; Evaluate expression  (X,...
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         CALL    TSTSTR          ; Make sure it's a string
         EX      DE,HL           ; Save code string address
         LD      HL,(FPREG)      ; Get address of string
@@ -2031,7 +2029,7 @@ SGNEXP: DEC     D               ; Dee to flag negative exponent
         DEC     HL              ; DEC 'cos GETCHR INCs
         RET                     ; Return "NZ"
 
-POR:    .BYTE      0F6H            ; Flag "OR"
+POR:    DEFB    0F6H            ; Flag "OR"
 PAND:   XOR     A               ; Flag "AND"
         PUSH    AF              ; Save "AND" / "OR" flag
         CALL    TSTNUM          ; Make sure it's a number
@@ -2041,7 +2039,8 @@ PAND:   XOR     A               ; Flag "AND"
         POP     BC              ; <-  value
         EX      (SP),HL         ; <-  from
         EX      DE,HL           ; <-  stack
-        CALL    FPBCDE          ; Move last value to FPREG
+        LD      (FPREG),DE      ; Move last value to FPREG
+        LD      (FPREG+2),BC
         PUSH    AF              ; Save "AND" / "OR" flag
         CALL    DEINT           ; Get integer -32768 to 32767
         POP     AF              ; Restore "AND" / "OR" flag
@@ -2073,7 +2072,7 @@ TSTRED: LD      HL,CMPLOG       ; Logical compare routine
         RET     NC              ; Eval if last was rel' or log'
         JP      STKTHS          ; Stack this one and get next
 
-CMPLOG: .WORD   CMPLG1          ; Compare two values / strings
+CMPLOG: DEFW    CMPLG1          ; Compare two values / strings
 CMPLG1: LD      A,C             ; Get data type
         OR      A
         RRA
@@ -2147,10 +2146,10 @@ DIMRET: DEC     HL              ; DEC 'cos GETCHR INCs
         CALL    GETCHR          ; Get next character
         RET     Z               ; End of DIM statement
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
 DIM:    LD      BC,DIMRET       ; Return to "DIMRET"
         PUSH    BC              ; Save on stack
-        .BYTE      0F6H            ; Flag "Create" variable
+        DEFB    0F6H            ; Flag "Create" variable
 GETVAR: XOR     A               ; Find variable address,to DE
         LD      (LCRFLG),A      ; Set locate / create flag
         LD      B,(HL)          ; Get First byte of name
@@ -2187,8 +2186,7 @@ NOTSTR: LD      A,(FORFLG)      ; Array name needed ?
 NSCFOR: XOR     A               ; Simple variable
         LD      (FORFLG),A      ; Clear "FOR" flag
         PUSH    HL              ; Save code string address
-        LD      D,B             ; DE = Variable name to find
-        LD      E,C
+        LD      DE,BC           ; DE = Variable name to find
         LD      HL,(FNRGNM)     ; FN argument name
         CALL    CPDEHL          ; Is it the FN argument?
         LD      DE,FNARG        ; Point to argument value
@@ -2231,8 +2229,7 @@ CFEVAL: POP     HL              ; Restore code string address
         CALL    MOVUP           ; Move arrays up
         POP     HL              ; Restore new end address
         LD      (ARREND),HL     ; Set new end address
-        LD      H,B             ; End of variables to HL
-        LD      L,C
+        LD      HL,BC           ; End of variables to HL
         LD      (VAREND),HL     ; Set new end address
 
 ZEROLP: DEC     HL              ; Back through to zero variable
@@ -2273,22 +2270,20 @@ SCPTLP: PUSH    DE              ; Save number of dimensions
         CP      ','             ; Comma (more to come)?
         JP      Z,SCPTLP        ; Yes - More subscripts
         CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE      ")"
+        DEFB    ")"
         LD      (NXTOPR),HL     ; Save code string address
         POP     HL              ; Get LCRFLG and TYPE
         LD      (LCRFLG),HL     ; Restore Locate/create & type
         LD      E,0             ; Flag not CSAVE* or CLOAD*
         PUSH    DE              ; Save number of dimensions (D)
-        .BYTE      11H             ; Skip "PUSH HL" and "PUSH AF'
+        DEFB    11H             ; Skip "PUSH HL" and "PUSH AF'
 
 ARLDSV: PUSH    HL              ; Save code string address
         PUSH    AF              ; A = 00 , Flags set = Z,N
         LD      HL,(VAREND)     ; Start of arrays
-        .BYTE      3EH             ; Skip "ADD HL,DE"
+        DEFB    3EH             ; Skip "ADD HL,DE"
 FNDARY: ADD     HL,DE           ; Move to next array start
-        EX      DE,HL
-        LD      HL,(ARREND)     ; End of arrays
-        EX      DE,HL           ; Current array pointer
+        LD      DE,(ARREND)     ; End of arrays
         CALL    CPDEHL          ; End of arrays found?
         JP      Z,CREARY        ; Yes - Create array
         LD      A,(HL)          ; Get second byte of name
@@ -2307,8 +2302,7 @@ NXTARY: INC     HL              ; Move on
         OR      A
         JP      NZ,DDERR        ; Create - ?DD Error
         POP     AF              ; Locate - Get number of dim'ns
-        LD      B,H             ; BC Points to array dim'ns
-        LD      C,L
+        LD      BC,HL           ; BC Points to array dim'ns
         JP      Z,POPHRT        ; Jump if array load/save
         SUB     (HL)            ; Same number of dimensions?
         JP      Z,FINDEL        ; Yes - Find element
@@ -2342,7 +2336,7 @@ DEFSIZ: LD      (HL),C          ; Save LSB of dimension size
         INC     HL
         PUSH    AF              ; Save num' of dim'ns an status
         PUSH    HL              ; Save address of dim'n size
-        CALL    MLDEBC          ; Multiply DE by BC to find
+        CALL    MLDEBC          ; Multiply DE by BC to HL
         EX      DE,HL           ; amount of mem needed (to DE)
         POP     HL              ; Restore address of dimension
         POP     AF              ; Restore number of dimensions
@@ -2381,7 +2375,7 @@ FINDEL: LD      B,A             ; Find array element
         LD      C,A
         LD      A,(HL)          ; Number of dimensions
         INC     HL
-        .BYTE      16H             ; Skip "POP HL"
+        DEFB    16H             ; Skip "POP HL"
 FNDELP: POP     HL              ; Address of next dim' size
         LD      E,(HL)          ; Get LSB of dim'n size
         INC     HL
@@ -2397,8 +2391,7 @@ FNDELP: POP     HL              ; Address of next dim' size
         ADD     HL,DE           ; Add index to pointer
         POP     AF              ; Number of dimensions
         DEC     A               ; Count them
-        LD      B,H             ; MSB of pointer
-        LD      C,L             ; LSB of pointer
+        LD      BC,HL           ; MSB, LSB of pointer
         JP      NZ,FNDELP       ; More - Keep going
         ADD     HL,HL           ; 4 Bytes per element
         ADD     HL,HL
@@ -2422,7 +2415,7 @@ FRE:    LD      HL,(ARREND)     ; Start of free memory
         LD      HL,(STRBOT)     ; Bottom of string space
 FRENUM: LD      A,L             ; Get LSB of end
         SUB     E               ; Subtract LSB of beginning
-        LD      C,A             ; Save difference if C
+        LD      C,A             ; Save difference in C
         LD      A,H             ; Get MSB of end
         SBC     A,D             ; Subtract MSB of beginning
 ACPASS: LD      B,C             ; Return integer AC
@@ -2444,7 +2437,7 @@ DEF:    CALL    CHEKFN          ; Get "FN" and name
         PUSH    BC              ; Save address for RETurn
         PUSH    DE              ; Save address of function ptr
         CALL    CHKSYN          ; Make sure "(" follows
-        .BYTE      "("
+        DEFB    "("
         CALL    GETVAR          ; Get argument variable name
         PUSH    HL              ; Save code string address
         EX      DE,HL           ; Argument address to HL
@@ -2455,11 +2448,10 @@ DEF:    CALL    CHEKFN          ; Get "FN" and name
         POP     HL              ; Restore code string address
         CALL    TSTNUM          ; Make sure numeric argument
         CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE      ")"
+        DEFB    ")"
         CALL    CHKSYN          ; Make sure "=" follows
-        .BYTE      ZEQUAL          ; "=" token
-        LD      B,H             ; Code string address to BC
-        LD      C,L
+        DEFB    ZEQUAL          ; "=" token
+        LD      BC,HL           ; Code string address to BC
         EX      (SP),HL         ; Save code str , Get FN ptr
         LD      (HL),C          ; Save LSB of FN code string
         INC     HL
@@ -2484,15 +2476,19 @@ DOFN:   CALL    CHEKFN          ; Make sure FN follows
         LD      L,A             ; HL = Arg variable address
         PUSH    HL              ; Save it
         LD      HL,(FNRGNM)     ; Get old argument name
-        EX      (SP),HL ;       ; Save old , Get new
+        EX      (SP),HL         ; Save old , Get new
         LD      (FNRGNM),HL     ; Set new argument name
         LD      HL,(FNARG+2)    ; Get LSB,NLSB of old arg value
         PUSH    HL              ; Save it
         LD      HL,(FNARG)      ; Get MSB,EXP of old arg value
         PUSH    HL              ; Save it
-        LD      HL,FNARG        ; HL = Value of argument
         PUSH    DE              ; Save FN code string address
-        CALL    FPTHL           ; Move FPREG to argument
+        LD      DE,FNARG        ; DE = Value of argument
+        LD      HL,FPREG        ; Move FPREG to argument
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         POP     HL              ; Get FN code string address
         CALL    GETNUM          ; Get value from function
         DEC     HL              ; DEC 'cos GETCHR INCs
@@ -2518,7 +2514,7 @@ IDTEST: PUSH    HL              ; Save code string address
         JP      ERROR
 
 CHEKFN: CALL    CHKSYN          ; Make sure FN follows
-        .BYTE      ZFN             ; "FN" token
+        DEFB    ZFN             ; "FN" token
         LD      A,80H
         LD      (FORFLG),A      ; Flag FN name to find
         OR      (HL)            ; FN name has bit 7 set
@@ -2587,7 +2583,12 @@ TSTOPL: LD      DE,TMPSTR       ; Temporary string
         LD      (FPREG),HL      ; Save address of string ptr
         LD      A,1
         LD      (TYPE),A        ; Set type to string
-        CALL    DETHL4          ; Move string to pool
+        EX      DE,HL           ; Move string to pool
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
+        EX      DE,HL           ; Swap source destination
         CALL    CPDEHL          ; Out of string pool?
         LD      (TMSTPT),HL     ; Save new pointer
         POP     HL              ; Restore code string address
@@ -2611,7 +2612,7 @@ PRSLP:  DEC     E               ; Count characters
         JP      PRSLP           ; More characters to output
 
 TESTR:  OR      A               ; Test if enough room
-        .BYTE      0EH             ; No garbage collection done
+        DEFB    0EH             ; No garbage collection done
 GRBDON: POP     AF              ; Garbage collection done
         PUSH    AF              ; Save status
         LD      HL,(STRSPC)     ; Bottom of string space in use
@@ -2644,16 +2645,12 @@ GARBLP: LD      (STRBOT),HL     ; Reset string pointer
         LD      HL,(STRSPC)     ; Get bottom of string space
         PUSH    HL              ; Save bottom of string space
         LD      HL,TMSTPL       ; Temporary string pool
-GRBLP:  EX      DE,HL
-        LD      HL,(TMSTPT)     ; Temporary string pool pointer
-        EX      DE,HL
+GRBLP:  LD      DE,(TMSTPT)     ; Temporary string pool pointer
         CALL    CPDEHL          ; Temporary string pool done?
         LD      BC,GRBLP        ; Loop until string pool done
         JP      NZ,STPOOL       ; No - See if in string area
         LD      HL,(PROGND)     ; Start of simple variables
-SMPVAR: EX      DE,HL
-        LD      HL,(VAREND)     ; End of simple variables
-        EX      DE,HL
+SMPVAR: LD      DE,(VAREND)     ; End of simple variables
         CALL    CPDEHL          ; All simple strings done?
         JP      Z,ARRLP         ; Yes - Do string arrays
         LD      A,(HL)          ; Get type of variable
@@ -2664,13 +2661,11 @@ SMPVAR: EX      DE,HL
         JP      SMPVAR          ; Loop until simple ones done
 
 GNXARY: POP     BC              ; Scrap address of this array
-ARRLP:  EX      DE,HL
-        LD      HL,(ARREND)     ; End of string arrays
-        EX      DE,HL
+ARRLP:  LD      DE,(ARREND)     ; End of string arrays
         CALL    CPDEHL          ; All string arrays done?
         JP      Z,SCNEND        ; Yes - Move string if found
         CALL    LOADFP          ; Get array name to BCDE
-        LD      A,E             ; Get type of array     
+        LD      A,E             ; Get type of array
         PUSH    HL              ; Save address of num of dim'ns
         ADD     HL,BC           ; Start of next array
         OR      A               ; Test type of array
@@ -2682,9 +2677,7 @@ ARRLP:  EX      DE,HL
         ADD     HL,BC           ; Two bytes per dimension size
         ADD     HL,BC
         INC     HL              ; Plus one for number of dim'ns
-GRBARY: EX      DE,HL
-        LD      HL,(CUROPR)     ; Get address of next array
-        EX      DE,HL
+GRBARY: LD      DE,(CUROPR)     ; Get address of next array
         CALL    CPDEHL          ; Is this array finished?
         JP      Z,ARRLP         ; Yes - Get next one
         LD      BC,GRBARY       ; Loop until array all done
@@ -2700,31 +2693,28 @@ STRADD: LD      A,(HL)          ; Get string length
         RET     P               ; Not a string - Return
         OR      A               ; Set flags on string length
         RET     Z               ; Null string - Return
-        LD      B,H             ; Save variable pointer
-        LD      C,L
+        LD      BC,HL           ; Save variable pointer
         LD      HL,(STRBOT)     ; Bottom of new area
         CALL    CPDEHL          ; String been done?
-        LD      H,B             ; Restore variable pointer
-        LD      L,C
+        LD      HL,BC           ; Restore variable pointer
         RET     C               ; String done - Ignore
         POP     HL              ; Return address
         EX      (SP),HL         ; Lowest available string area
         CALL    CPDEHL          ; String within string area?
         EX      (SP),HL         ; Lowest available string area
         PUSH    HL              ; Re-save return address
-        LD      H,B             ; Restore variable pointer
-        LD      L,C
+        LD      HL,BC           ; Restore variable pointer
         RET     NC              ; Outside string area - Ignore
         POP     BC              ; Get return , Throw 2 away
-        POP     AF              ; 
-        POP     AF              ; 
+        POP     AF              ;
+        POP     AF              ;
         PUSH    HL              ; Save variable pointer
         PUSH    DE              ; Save address of current
         PUSH    BC              ; Put back return address
         RET                     ; Go to it
 
 SCNEND: POP     DE              ; Addresses of strings
-        POP     HL              ; 
+        POP     HL              ;
         LD      A,L             ; HL = 0 if no more to do
         OR      H
         RET     Z               ; No more to do - Return
@@ -2741,21 +2731,19 @@ SCNEND: POP     DE              ; Addresses of strings
         LD      D,B             ; String address to DE
         LD      E,C
         DEC     HL              ; Last byte in string
-        LD      B,H             ; Address to BC
-        LD      C,L
+        LD      BC,HL           ; Address to BC
         LD      HL,(STRBOT)     ; Current bottom of string area
         CALL    MOVSTR          ; Move string to new address
         POP     HL              ; Restore variable address
         LD      (HL),C          ; Save new LSB of address
         INC     HL
         LD      (HL),B          ; Save new MSB of address
-        LD      L,C             ; Next string area+1 to HL
-        LD      H,B
+        LD      HL,BC           ; Next string area+1 to HL
         DEC     HL              ; Next string area address
         JP      GARBLP          ; Look for more strings
 
 CONCAT: PUSH    BC              ; Save prec' opr & code string
-        PUSH    HL              ; 
+        PUSH    HL              ;
         LD      HL,(FPREG)      ; Get first string
         EX      (SP),HL         ; Save first string
         CALL    OPRND           ; Get second string
@@ -2818,6 +2806,7 @@ GSTRDE: CALL    BAKTMP          ; Was it last tmp-str?
         LD      B,A             ; Clear B (A=0)
         ADD     HL,BC           ; Remove string from str' area
         LD      (STRBOT),HL     ; Save new bottom of str' area
+POPHRT:                         ; Restore address of number
 POPHL:  POP     HL              ; Restore string
         RET
 
@@ -2872,7 +2861,7 @@ MID1:   PUSH    HL              ; Save string block address
         CP      B               ; Compare with number given
         JP      C,ALLFOL        ; All following bytes required
         LD      A,B             ; Get new length
-        .BYTE      11H             ; Skip "LD C,0"
+        DEFB    11H             ; Skip "LD C,0"
 ALLFOL: LD      C,0             ; First byte of string
         PUSH    BC              ; Save position in string
         CALL    TESTR           ; See if enough string space
@@ -2887,8 +2876,7 @@ ALLFOL: LD      C,0             ; First byte of string
         LD      L,B             ; HL = address of string
         LD      B,0             ; BC = starting address
         ADD     HL,BC           ; Point to that byte
-        LD      B,H             ; BC = source string
-        LD      C,L
+        LD      BC,HL           ; BC = source string
         CALL    CRTMST          ; Create a string entry
         LD      L,A             ; Length of new string
         CALL    TOSTRA          ; Move string to string area
@@ -2914,10 +2902,10 @@ MID:    EX      DE,HL           ; Get code string address
         CP      ')'             ; Any length given?
         JP      Z,RSTSTR        ; No - Rest of string
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         CALL    GETINT          ; Get integer 0-255
 RSTSTR: CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE      ")"
+        DEFB    ")"
         POP     AF              ; Restore starting position
         EX      (SP),HL         ; Get string,8ave code string
         LD      BC,MID1         ; Continuation of MID$ routine
@@ -2951,23 +2939,15 @@ VAL:    CALL    GETLEN          ; Get length of string
         EX      (SP),HL         ; Save string end,get start
         PUSH    BC              ; Save end+1 byte
         LD      A,(HL)          ; Get starting byte
-		CP		'$'				; Hex number indicated? [function added]
-		JP		NZ,VAL1
-		CALL	HEXTFP			; Convert Hex to FPREG
-		JR		VAL3
-VAL1:	CP		'%'				; Binary number indicated? [function added]
-		JP		NZ,VAL2
-		CALL	BINTFP			; Convert Bin to FPREG
-		JR		VAL3
-VAL2:   CALL    ASCTFP          ; Convert ASCII string to FP
-VAL3:   POP     BC              ; Restore end+1 byte
+        CALL    ASCTFP          ; Convert ASCII string to FP
+        POP     BC              ; Restore end+1 byte
         POP     HL              ; Restore end+1 address
         LD      (HL),B          ; Put back original byte
         RET
 
 LFRGNM: EX      DE,HL           ; Code string address to HL
         CALL    CHKSYN          ; Make sure ")" follows
-        .BYTE      ")"
+        DEFB    ")"
 MIDNUM: POP     BC              ; Get return address
         POP     DE              ; Get number supplied
         PUSH    BC              ; Re-save return address
@@ -2989,7 +2969,7 @@ WAIT:   CALL    SETIO           ; Set up port number
         CALL    GETCHR          ; Get next character
         JP      Z,NOXOR         ; No XOR byte given
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         CALL    GETINT          ; Get integer 0-255 to XOR with
 NOXOR:  POP     BC              ; Restore AND mask
 WAITLP: CALL    INPSUB          ; Get input
@@ -3002,7 +2982,7 @@ SETIO:  CALL    GETINT          ; Get integer 0-255
         LD      (INPORT),A      ; Set input port
         LD      (OTPORT),A      ; Set output port
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         JP      GETINT          ; Get integer 0-255 and return
 
 FNDNUM: CALL    GETCHR          ; Get next character
@@ -3016,25 +2996,6 @@ MAKINT: CALL    DEPINT          ; Make sure value 0 - 255
         LD      A,E             ; Get number to A
         RET
 
-TEST:	LD		HL,TSTMSG		; Load text message
-		CALL	PRS				; Print it
-		JP		PRNTOK			; Return to direct mode
-		
-; CLRMEM - Clears the memory (sets to 0) from start address to #FFFF
-CLRMEM: CALL	DEINT			; Get start memory address into DE
-CLRP:	LD		HL,LSTRAM		; Load top RAM address into HL
-		LD		A,00H			; Set zero value to set in memory
-		LD		(DE),A			; Set the memory address to zero
-		INC		DE				; Next memory location
-		OR		A				; Reset C flag
-		SBC		HL,DE			; Compare HL with DE to see if we've
-		ADD		HL,DE			; reached the end of free RAM
-		JP		NZ,CLRP
-		LD		(DE),A			; Clear the final memory location
-		LD		HL,CLRMSG		; Load completion message
-		CALL	PRS				; Print it
-		JP		PRNTOK			; Return to direct mode		
-
 PEEK:   CALL    DEINT           ; Get memory address
         LD      A,(DE)          ; Get byte in memory
         JP      PASSA           ; Return integer A
@@ -3043,7 +3004,7 @@ POKE:   CALL    GETNUM          ; Get memory address
         CALL    DEINT           ; Get integer -32768 to 3276
         PUSH    DE              ; Save memory address
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         CALL    GETINT          ; Get integer 0-255
         POP     DE              ; Restore memory address
         LD      (DE),A          ; Load it into memory
@@ -3054,24 +3015,26 @@ ADDPHL: CALL    LOADFP          ; Load FP at (HL) to BCDE
         JP      FPADD           ; Add BCDE to FPREG
 
 SUBPHL: CALL    LOADFP          ; FPREG = -FPREG + number at HL
-        .BYTE      21H             ; Skip "POP BC" and "POP DE"
+        DEFB    21H             ; Skip "POP BC" and "POP DE"
 PSUB:   POP     BC              ; Get FP number from stack
         POP     DE
 SUBCDE: CALL    INVSGN          ; Negate FPREG
 FPADD:  LD      A,B             ; Get FP exponent
         OR      A               ; Is number zero?
         RET     Z               ; Yes - Nothing to add
-        LD      A,(FPEXP)       ; Get FPREG exponent
+        LD      A,(FPEXP)       ; Get exponent of FPREG
         OR      A               ; Is this number zero?
         JP      Z,FPBCDE        ; Yes - Move BCDE to FPREG
         SUB     B               ; BCDE number larger?
         JP      NC,NOSWAP       ; No - Don't swap them
         CPL                     ; Two's complement
-        INC     A               ;  FP exponent
-        EX      DE,HL
-        CALL    STAKFP          ; Put FPREG on stack
-        EX      DE,HL
-        CALL    FPBCDE          ; Move BCDE to FPREG
+        INC     A               ; FP exponent
+        LD      HL,(FPREG)      ; LSB,NLSB of FPREG
+        PUSH    HL              ; Stack them
+        LD      HL,(FPREG+2)    ; MSB and exponent of FPREG
+        PUSH    HL              ; Stack them
+        LD      (FPREG),DE      ; Move BCDE to FPREG
+        LD      (FPREG+2),BC
         POP     BC              ; Restore number from stack
         POP     DE
 NOSWAP: CP      24+1            ; Second number insignificant?
@@ -3090,6 +3053,7 @@ NOSWAP: CP      24+1            ; Second number insignificant?
         INC     (HL)            ; Increment it
         JP      Z,OVERR         ; Number overflowed - Error
         LD      L,1             ; 1 bit to shift right
+        LD      C,A             ; Save MSB of BCDE
         CALL    SHRT1           ; Shift result right
         JP      RONDUP          ; Round it up
 
@@ -3130,12 +3094,8 @@ SAVEXP: LD      (FPEXP),A       ; Save result as zero
 
 NORMAL: DEC     B               ; Count bits
         ADD     HL,HL           ; Shift HL left
-        LD      A,D             ; Get NMSB
-        RLA                     ; Shift left with last bit
-        LD      D,A             ; Save NMSB
-        LD      A,C             ; Get MSB
-        ADC     A,A             ; Shift left with last bit
-        LD      C,A             ; Save MSB
+        RL      D               ; Get NMSB, shift left with last bit
+        RL      C               ; Get MSB, shift left with last bit
 PNORM:  JP      P,NORMAL        ; Not done - Keep going
         LD      A,B             ; Number of bits shifted
         LD      E,H             ; Save HL in EB
@@ -3157,7 +3117,9 @@ RONDB:  LD      HL,FPEXP        ; Point to exponent
         AND     10000000B       ; Only bit 7 needed
         XOR     C               ; Set correct sign
         LD      C,A             ; Save correct sign in number
-        JP      FPBCDE          ; Move BCDE to FPREG
+FPBCDE: LD      (FPREG),DE      ; Move BCDE to FPREG
+        LD      (FPREG+2),BC
+        RET
 
 FPROND: INC     E               ; Round LSB
         RET     NZ              ; Return if ok
@@ -3216,26 +3178,18 @@ SHRITE: ADD     A,8+1           ; Adjust count
 SHRLP:  XOR     A               ; Flag for all done
         DEC     L               ; All shifting done?
         RET     Z               ; Yes - Return
-        LD      A,C             ; Get MSB
-SHRT1:  RRA                     ; Shift it right
-        LD      C,A             ; Re-save
-        LD      A,D             ; Get NMSB
-        RRA                     ; Shift right with last bit
-        LD      D,A             ; Re-save it
-        LD      A,E             ; Get LSB
-        RRA                     ; Shift right with last bit
-        LD      E,A             ; Re-save it
-        LD      A,B             ; Get underflow
-        RRA                     ; Shift right with last bit
-        LD      B,A             ; Re-save underflow
+SHRT1:  RR      C               ; Get MSB, shift it right
+        RR      D               ; Get NMSB,shift right with last bit
+        RR      E               ; Get LSB, shift right with last bit
+        RR      B               ; Get underflow, shift right with last bit
         JP      SHRLP           ; More bits to do
 
-UNITY:  .BYTE       000H,000H,000H,081H    ; 1.00000
+UNITY:  DEFB    000H,000H,000H,081H     ; 1.00000
 
-LOGTAB: .BYTE      3                       ; Table used by LOG
-        .BYTE      0AAH,056H,019H,080H     ; 0.59898
-        .BYTE      0F1H,022H,076H,080H     ; 0.96147
-        .BYTE      045H,0AAH,038H,082H     ; 2.88539
+LOGTAB: DEFB    3                       ; Table used by LOG
+        DEFB    0AAH,056H,019H,080H     ; 0.59898
+        DEFB    0F1H,022H,076H,080H     ; 0.96147
+        DEFB    045H,0AAH,038H,082H     ; 2.88539
 
 LOG:    CALL    TSTSGN          ; Test sign of value
         OR      A
@@ -3265,7 +3219,7 @@ LOG:    CALL    TSTSGN          ; Test sign of value
         CALL    RSCALE          ; Re-scale number
 MULLN2: LD      BC,8031H        ; BCDE = Ln(2)
         LD      DE,7218H
-        .BYTE      21H             ; Skip "POP BC" and "POP DE"
+        DEFB    21H             ; Skip "POP BC" and "POP DE"
 
 MULT:   POP     BC              ; Get number from stack
         POP     DE
@@ -3278,13 +3232,12 @@ FPMULT: CALL    TSTSGN          ; Test sign of FPREG
         EX      DE,HL
         LD      (MULVAL+1),HL   ; Save rest of multiplier
         LD      BC,0            ; Partial product (BCDE) = zero
-        LD      D,B
-        LD      E,B
+        LD      DE,BC
         LD      HL,BNORM        ; Address of normalise
         PUSH    HL              ; Save for return
         LD      HL,MULT8        ; Address of 8 bit multiply
         PUSH    HL              ; Save for NMSB,MSB
-        PUSH    HL              ; 
+        PUSH    HL              ;
         LD      HL,FPREG        ; Point to number
 MULT8:  LD      A,(HL)          ; Get LSB of number
         INC     HL              ; Point to NMSB
@@ -3317,7 +3270,7 @@ NOMADD: RRA                     ; Shift MSB right
         DEC     L               ; Count bits multiplied
         LD      A,H             ; Get LSB of multiplier
         JP      NZ,MUL8LP       ; More - Do it
-POPHRT: POP     HL              ; Restore address of number
+        POP     HL              ; Restore address of number
         RET
 
 BYTSFT: LD      B,E             ; Shift partial product left
@@ -3326,10 +3279,14 @@ BYTSFT: LD      B,E             ; Shift partial product left
         LD      C,A
         RET
 
-DIV10:  CALL    STAKFP          ; Save FPREG on stack
+DIV10:  LD      HL,(FPREG)      ; LSB,NLSB of FPREG
+        PUSH    HL              ; Stack them
+        LD      HL,(FPREG+2)    ; MSB and exponent of FPREG
+        PUSH    HL              ; Stack them
         LD      BC,8420H        ; BCDE = 10.
         LD      DE,0000H
-        CALL    FPBCDE          ; Move 10 to FPREG
+        LD      (FPREG),DE      ; Move 10 to FPREG
+        LD      (FPREG+2),BC
 
 DIV:    POP     BC              ; Get number from stack
         POP     DE
@@ -3346,7 +3303,7 @@ DVBCDE: CALL    TSTSGN          ; Test sign of FPREG
         LD      A,(HL)          ; Get NMSB of dividend
         LD      (DIV2),A        ; Save for subtraction
         DEC     HL
-        LD      A,(HL)          ; Get MSB of dividend
+        LD      A,(HL)          ; Get LSB of dividend
         LD      (DIV1),A        ; Save for subtraction
         LD      B,C             ; Get MSB
         EX      DE,HL           ; NMSB,LSB to HL
@@ -3366,7 +3323,7 @@ DIVLP:  PUSH    HL              ; Save divisor
         POP     AF              ; Scrap divisor
         POP     AF
         SCF                     ; Set carry to
-        .BYTE      0D2H            ; Skip "POP BC" and "POP HL"
+        DEFB    0D2H            ; Skip "POP BC" and "POP HL"
 
 RESDIV: POP     BC              ; Restore divisor
         POP     HL
@@ -3376,19 +3333,11 @@ RESDIV: POP     BC              ; Restore divisor
         RRA                     ; Bit 0 to bit 7
         JP      M,RONDB         ; Done - Normalise result
         RLA                     ; Restore carry
-        LD      A,E             ; Get LSB of quotient
-        RLA                     ; Double it
-        LD      E,A             ; Put it back
-        LD      A,D             ; Get NMSB of quotient
-        RLA                     ; Double it
-        LD      D,A             ; Put it back
-        LD      A,C             ; Get MSB of quotient
-        RLA                     ; Double it
-        LD      C,A             ; Put it back
+        RL      E               ; Get LSB of quotient, double it
+        RL      D               ; Get NMSB of quotient, double it
+        RL      C               ; Get MSB of quotient, double it
         ADD     HL,HL           ; Double NMSB,LSB of divisor
-        LD      A,B             ; Get MSB of divisor
-        RLA                     ; Double it
-        LD      B,A             ; Put it back
+        RL      B               ; Get MSB of divisor, double it
         LD      A,(DIV4)        ; Get VLSB of quotient
         RLA                     ; Double it
         LD      (DIV4),A        ; Put it back
@@ -3431,7 +3380,8 @@ OVTST3: POP     HL              ; Clear off return address
         JP      P,RESZER        ; Result zero
         JP      OVERR           ; Overflow error
 
-MLSP10: CALL    BCDEFP          ; Move FPREG to BCDE
+MLSP10: LD      DE,(FPREG)      ; Move FPREG to BCDE
+        LD      BC,(FPREG+2)
         LD      A,B             ; Get exponent
         OR      A               ; Is it zero?
         RET     Z               ; Yes - Result is zero
@@ -3448,7 +3398,7 @@ TSTSGN: LD      A,(FPEXP)       ; Get sign of FPREG
         OR      A
         RET     Z               ; RETurn if number is zero
         LD      A,(FPREG+2)     ; Get MSB of FPREG
-        .BYTE      0FEH            ; Test sign
+        DEFB    0FEH            ; Test sign
 RETREL: CPL                     ; Invert sign
         RLA                     ; Sign bit to carry
 FLGDIF: SBC     A,A             ; Carry to all bits of A
@@ -3477,7 +3427,7 @@ INVSGN: LD      HL,FPREG+2      ; Point to MSB
         RET
 
 STAKFP: EX      DE,HL           ; Save code string address
-        LD      HL,(FPREG)      ; LSB,NLSB of FPREG
+        LD      HL,(FPREG)      ; LSB and NLSB of FPREG
         EX      (SP),HL         ; Stack them,get return
         PUSH    HL              ; Re-save return
         LD      HL,(FPREG+2)    ; MSB and exponent of FPREG
@@ -3486,34 +3436,18 @@ STAKFP: EX      DE,HL           ; Save code string address
         EX      DE,HL           ; Restore code string address
         RET
 
-PHLTFP: CALL    LOADFP          ; Number at HL to BCDE
-FPBCDE: EX      DE,HL           ; Save code string address
-        LD      (FPREG),HL      ; Save LSB,NLSB of number
-        LD      H,B             ; Exponent of number
-        LD      L,C             ; MSB of number
-        LD      (FPREG+2),HL    ; Save MSB and exponent
-        EX      DE,HL           ; Restore code string address
+PHLTFP: LD      DE,FPREG        ; Number at HL to FPREG
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         RET
 
-BCDEFP: LD      HL,FPREG        ; Point to FPREG
-LOADFP: LD      E,(HL)          ; Get LSB of number
-        INC     HL
-        LD      D,(HL)          ; Get NMSB of number
-        INC     HL
-        LD      C,(HL)          ; Get MSB of number
-        INC     HL
+LOADFP: LD      E,(HL+)         ; Get LSB of number, increment
+        LD      D,(HL+)         ; Get NMSB of number, increment
+        LD      C,(HL+)         ; Get MSB of number, increment
         LD      B,(HL)          ; Get exponent of number
 INCHL:  INC     HL              ; Used for conditional "INC HL"
-        RET
-
-FPTHL:  LD      DE,FPREG        ; Point to FPREG
-DETHL4: LD      B,4             ; 4 bytes to move
-DETHLB: LD      A,(DE)          ; Get source
-        LD      (HL),A          ; Save destination
-        INC     DE              ; Next source
-        INC     HL              ; Next destination
-        DEC     B               ; Count bytes
-        JP      NZ,DETHLB       ; Loop if more
         RET
 
 SIGNS:  LD      HL,FPREG+2      ; Point to MSB of FPREG
@@ -3526,7 +3460,7 @@ SIGNS:  LD      HL,FPREG+2      ; Point to MSB of FPREG
         RRA                     ; Old sign to carry
         INC     HL
         INC     HL
-        LD      (HL),A          ; Set sign of result
+        LD      (HL),A          ; Set sign of result SGNRES
         LD      A,C             ; Get MSB
         RLCA                    ; Old sign to carry
         SCF                     ; Set MSBit
@@ -3580,7 +3514,8 @@ FPINT:  LD      B,A             ; <- Move
         OR      A               ; Test exponent
         RET     Z               ; Zero - Return zero
         PUSH    HL              ; Save pointer to number
-        CALL    BCDEFP          ; Move FPREG to BCDE
+        LD      DE,(FPREG)      ; Move FPREG to BCDE
+        LD      BC,(FPREG+2)
         CALL    SIGNS           ; Set MSBs & sign of result
         XOR     (HL)            ; Combine with sign of FPREG
         LD      H,A             ; Save combined signs
@@ -3620,21 +3555,21 @@ INT:    LD      HL,FPEXP        ; Point to exponent
         POP     AF              ; Restore LSB of number
         RET
 
-MLDEBC: LD      HL,0            ; Clear partial product
+MLDEBC:                         ; Multiply DE by BC to HL
+        LD      HL,0            ; Clear partial product
         LD      A,B             ; Test multiplier
         OR      C
         RET     Z               ; Return zero if zero
-        LD      A,16            ; 16 bits
-MLDBLP: ADD     HL,HL           ; Shift P.P left
+        LD      A,B
+        LD      B,16            ; 16 bits (iterations)
+MLDBLP: ADD     HL,HL           ; Shift partial product left
         JP      C,BSERR         ; ?BS Error if overflow
-        EX      DE,HL
-        ADD     HL,HL           ; Shift multiplier left
-        EX      DE,HL
+        SLA     C               ; Shift multiplier left
+        RLA
         JP      NC,NOMLAD       ; Bit was zero - No add
-        ADD     HL,BC           ; Add multiplicand
+        ADD     HL,DE
         JP      C,BSERR         ; ?BS Error if overflow
-NOMLAD: DEC     A               ; Count bits
-        JP      NZ,MLDBLP       ; More
+NOMLAD: DJNZ    MLDBLP
         RET
 
 ASCTFP: CP      '-'             ; Negative?
@@ -3708,7 +3643,10 @@ ADDIG:  PUSH    DE              ; Save sign of exponent
         POP     DE              ; Restore sign of exponent
         JP      MANLP           ; Get another digit
 
-RSCALE: CALL    STAKFP          ; Put number on stack
+RSCALE: LD      HL,(FPREG)      ; LSB and NLSB of FPREG
+        PUSH    HL              ; Stack them
+        LD      HL,(FPREG+2)    ; MSB and exponent of FPREG
+        PUSH    HL              ; Stack them
         CALL    FLGREL          ; Digit to add to FPREG
 PADD:   POP     BC              ; Restore number
         POP     DE
@@ -3766,7 +3704,8 @@ GTSIXD: CALL    DIV10           ; Divide by 10
 INRNG:  CALL    ROUND           ; Add 0.5 to FPREG
         INC     A
         CALL    FPINT           ; F.P to integer
-        CALL    FPBCDE          ; Move BCDE to FPREG
+        LD      (FPREG),DE      ; Move BCDE to FPREG
+        LD      (FPREG+2),BC
         LD      BC,0306H        ; 1E+06 to 1E-03 range
         POP     AF              ; Restore count
         ADD     A,C             ; 6 digits before point
@@ -3794,10 +3733,10 @@ DIGTXT: DEC     B               ; Count digits before point
         CALL    Z,INCHL         ; Last digit - move on
         PUSH    BC              ; Save digits before point
         PUSH    HL              ; Save buffer address
-        PUSH    DE              ; Save powers of ten
-        CALL    BCDEFP          ; Move FPREG to BCDE
-        POP     HL              ; Powers of ten table
-        LD      B, '0'-1        ; ASCII '0' - 1
+        EX      DE,HL           ; Save powers of ten table
+        LD      DE,(FPREG)      ; Move FPREG to BCDE
+        LD      BC,(FPREG+2)
+        LD      B,'0'-1         ; ASCII '0' - 1
 TRYAGN: INC     B               ; Count subtractions
         LD      A,E             ; Get LSB
         SUB     (HL)            ; Subtract LSB
@@ -3815,7 +3754,8 @@ TRYAGN: INC     B               ; Count subtractions
         JP      NC,TRYAGN       ; No overflow - Try again
         CALL    PLUCDE          ; Restore number
         INC     HL              ; Start of next number
-        CALL    FPBCDE          ; Move BCDE to FPREG
+        LD      (FPREG),DE      ; Angle to FPREG
+        LD      (FPREG+2),BC
         EX      DE,HL           ; Save point in table
         POP     HL              ; Restore buffer address
         LD      (HL),B          ; Save digit in buffer
@@ -3863,24 +3803,28 @@ RNGTST: LD      BC,9474H        ; BCDE = 999999.
         JP      PO,GTSIXD       ; Too big - Divide by ten
         JP      (HL)            ; Otherwise return to caller
 
-HALF:   .BYTE      00H,00H,00H,80H ; 0.5
+HALF:   DEFB    00H,00H,00H,80H ; 0.5
 
-POWERS: .BYTE      0A0H,086H,001H  ; 100000
-        .BYTE      010H,027H,000H  ;  10000
-        .BYTE      0E8H,003H,000H  ;   1000
-        .BYTE      064H,000H,000H  ;    100
-        .BYTE      00AH,000H,000H  ;     10
-        .BYTE      001H,000H,000H  ;      1
+POWERS: DEFB    0A0H,086H,001H  ; 100000
+        DEFB    010H,027H,000H  ;  10000
+        DEFB    0E8H,003H,000H  ;   1000
+        DEFB    064H,000H,000H  ;    100
+        DEFB    00AH,000H,000H  ;     10
+        DEFB    001H,000H,000H  ;      1
 
-NEGAFT: LD  HL,INVSGN           ; Negate result
+NEGAFT: LD      HL,INVSGN       ; Negate result
         EX      (SP),HL         ; To be done after caller
         JP      (HL)            ; Return to caller
 
 SQR:    CALL    STAKFP          ; Put value on stack
         LD      HL,HALF         ; Set power to 1/2
-        CALL    PHLTFP          ; Move 1/2 to FPREG
+        LD      DE,FPREG        ; Move 1/2 to FPREG
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
 
-POWER:  POP     BC              ; Get base
+POWER:  POP     BC              ; Get base from stack
         POP     DE
         CALL    TSTSGN          ; Test sign of power
         LD      A,B             ; Get exponent of base
@@ -3894,7 +3838,8 @@ POWER1: OR      A               ; Base zero?
         PUSH    BC
         LD      A,C             ; Get MSB of base
         OR      01111111B       ; Get sign status
-        CALL    BCDEFP          ; Move power to BCDE
+        LD      DE,(FPREG)      ; Move power to BCDE
+        LD      BC,(FPREG+2)
         JP      P,POWER2        ; Positive base - Ok
         PUSH    DE              ; Save power
         PUSH    BC
@@ -3947,28 +3892,33 @@ EXP:    CALL    STAKFP          ; Put value on stack
         LD      C,D             ; Zero MSB
         JP      FPMULT          ; Scale result to correct value
 
-EXPTAB: .BYTE      8                       ; Table used by EXP
-        .BYTE      040H,02EH,094H,074H     ; -1/7! (-1/5040)
-        .BYTE      070H,04FH,02EH,077H     ;  1/6! ( 1/720)
-        .BYTE      06EH,002H,088H,07AH     ; -1/5! (-1/120)
-        .BYTE      0E6H,0A0H,02AH,07CH     ;  1/4! ( 1/24)
-        .BYTE      050H,0AAH,0AAH,07EH     ; -1/3! (-1/6)
-        .BYTE      0FFH,0FFH,07FH,07FH     ;  1/2! ( 1/2)
-        .BYTE      000H,000H,080H,081H     ; -1/1! (-1/1)
-        .BYTE      000H,000H,000H,081H     ;  1/0! ( 1/1)
+EXPTAB: DEFB    8                       ; Table used by EXP
+        DEFB    040H,02EH,094H,074H     ; -1/7! (-1/5040)
+        DEFB    070H,04FH,02EH,077H     ;  1/6! ( 1/720)
+        DEFB    06EH,002H,088H,07AH     ; -1/5! (-1/120)
+        DEFB    0E6H,0A0H,02AH,07CH     ;  1/4! ( 1/24)
+        DEFB    050H,0AAH,0AAH,07EH     ; -1/3! (-1/6)
+        DEFB    0FFH,0FFH,07FH,07FH     ;  1/2! ( 1/2)
+        DEFB    000H,000H,080H,081H     ; -1/1! (-1/1)
+        DEFB    000H,000H,000H,081H     ;  1/0! ( 1/1)
 
 SUMSER: CALL    STAKFP          ; Put FPREG on stack
         LD      DE,MULT         ; Multiply by "X"
         PUSH    DE              ; To be done after
         PUSH    HL              ; Save address of table
-        CALL    BCDEFP          ; Move FPREG to BCDE
+        LD      DE,(FPREG)      ; Move FPREG to BCDE
+        LD      BC,(FPREG+2)
         CALL    FPMULT          ; Square the value
         POP     HL              ; Restore address of table
 SMSER1: CALL    STAKFP          ; Put value on stack
         LD      A,(HL)          ; Get number of coefficients
         INC     HL              ; Point to start of table
-        CALL    PHLTFP          ; Move coefficient to FPREG
-        .BYTE      06H             ; Skip "POP AF"
+        LD      DE,FPREG        ; Move coefficient to FPREG
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
+        DEFB    06H             ; Skip "POP AF"
 SUMLP:  POP     AF              ; Restore count
         POP     BC              ; Restore number
         POP     DE
@@ -3990,7 +3940,11 @@ RND:    CALL    TSTSGN          ; Test sign of FPREG
         LD      HL,SEED+2       ; Random number seed
         JP      M,RESEED        ; Negative - Re-seed
         LD      HL,LSTRND       ; Last random number
-        CALL    PHLTFP          ; Move last RND to FPREG
+        LD      DE,FPREG        ; Move last RND to FPREG
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
         LD      HL,SEED+2       ; Random number seed
         RET     Z               ; Return if RND(0)
         ADD     A,(HL)          ; Add (SEED)+2)
@@ -4003,7 +3957,7 @@ RND:    CALL    TSTSGN          ; Test sign of FPREG
         LD      C,A             ; BC = Offset into table
         ADD     HL,BC           ; Point to coefficient
         CALL    LOADFP          ; Coefficient to BCDE
-        CALL    FPMULT  ;       ; Multiply FPREG by coefficient
+        CALL    FPMULT          ; Multiply FPREG by coefficient
         LD      A,(SEED+1)      ; Get (SEED+1)
         INC     A               ; Add 1
         AND     00000011B       ; 0 to 3
@@ -4017,15 +3971,17 @@ RND:    CALL    TSTSGN          ; Test sign of FPREG
         LD      C,A             ; BC = Offset into table
         ADD     HL,BC           ; Point to value
         CALL    ADDPHL          ; Add value to FPREG
-RND1:   CALL    BCDEFP          ; Move FPREG to BCDE
+RND1:   LD      DE,(FPREG)      ; Move FPREG to BCDE
+        LD      BC,(FPREG+2)
         LD      A,E             ; Get LSB
         LD      E,C             ; LSB = MSB
         XOR     01001111B       ; Fiddle around
         LD      C,A             ; New MSB
-        LD      (HL),80H        ; Set exponent
-        DEC     HL              ; Point to MSB
-        LD      B,(HL)          ; Get MSB
-        LD      (HL),80H        ; Make value -0.5
+        LD      HL,SGNRES       ; HL is pointing to SGNRES
+        LD      (HL),80H        ; Set saved signed bit to positive
+        DEC     HL              ; Point to Exponent
+        LD      B,(HL)          ; Get Exponent to BCDE
+        LD      (HL),80H        ; Makes Exponent 1
         LD      HL,SEED         ; Random number seed
         INC     (HL)            ; Count seed
         LD      A,(HL)          ; Get seed
@@ -4036,8 +3992,13 @@ RND1:   CALL    BCDEFP          ; Move FPREG to BCDE
         DEC     D               ; with the
         INC     E               ; number
 RND2:   CALL    BNORM           ; Normalise number
-        LD      HL,LSTRND       ; Save random number
-        JP      FPTHL           ; Move FPREG to last and return
+        LD      DE,LSTRND       ; Save random number
+        LD      HL,FPREG        ; Move FPREG to last and return
+        LDI                     ; 4 bytes to move (HL++)->(DE++)
+        LDI
+        LDI
+        LDI
+        RET
 
 RESEED: LD      (HL),A          ; Re-seed random numbers
         DEC     HL
@@ -4046,16 +4007,17 @@ RESEED: LD      (HL),A          ; Re-seed random numbers
         LD      (HL),A
         JP      RND1            ; Return RND seed
 
-RNDTAB: .BYTE   068H,0B1H,046H,068H     ; Table used by RND
-        .BYTE   099H,0E9H,092H,069H
-        .BYTE   010H,0D1H,075H,068H
+RNDTAB: DEFB    068H,0B1H,046H,068H ; Table used by RND
+        DEFB    099H,0E9H,092H,069H
+        DEFB    010H,0D1H,075H,068H
 
 COS:    LD      HL,HALFPI       ; Point to PI/2
-        CALL    ADDPHL          ; Add it to PPREG
+        CALL    ADDPHL          ; Add it to FPREG
 SIN:    CALL    STAKFP          ; Put angle on stack
         LD      BC,8349H        ; BCDE = 2 PI
         LD      DE,0FDBH
-        CALL    FPBCDE          ; Move 2 PI to FPREG
+        LD      (FPREG),DE      ; Move 2 PI to FPREG
+        LD      (FPREG+2),BC
         POP     BC              ; Restore angle
         POP     DE
         CALL    DVBCDE          ; Divide angle by 2 PI
@@ -4081,16 +4043,16 @@ SIN1:   PUSH    AF              ; Save sign
         LD      HL,SINTAB       ; Coefficient table
         JP      SUMSER          ; Evaluate sum of series
 
-HALFPI: .BYTE   0DBH,00FH,049H,081H     ; 1.5708 (PI/2)
+HALFPI: DEFB    0DBH,00FH,049H,081H     ; 1.5708 (PI/2)
 
-QUARTR: .BYTE   000H,000H,000H,07FH     ; 0.25
+QUARTR: DEFB    000H,000H,000H,07FH     ; 0.25
 
-SINTAB: .BYTE   5                       ; Table used by SIN
-        .BYTE   0BAH,0D7H,01EH,086H     ; 39.711
-        .BYTE   064H,026H,099H,087H     ;-76.575
-        .BYTE   058H,034H,023H,087H     ; 81.602
-        .BYTE   0E0H,05DH,0A5H,086H     ;-41.342
-        .BYTE   0DAH,00FH,049H,083H     ;  6.2832
+SINTAB: DEFB    5                       ; Table used by SIN
+        DEFB    0BAH,0D7H,01EH,086H     ; 39.711
+        DEFB    064H,026H,099H,087H     ;-76.575
+        DEFB    058H,034H,023H,087H     ; 81.602
+        DEFB    0E0H,05DH,0A5H,086H     ;-41.342
+        DEFB    0DAH,00FH,049H,083H     ;  6.2832
 
 TAN:    CALL    STAKFP          ; Put angle on stack
         CALL    SIN             ; Get SIN of angle
@@ -4098,7 +4060,8 @@ TAN:    CALL    STAKFP          ; Put angle on stack
         POP     HL
         CALL    STAKFP          ; Save SIN of angle
         EX      DE,HL           ; BCDE = Angle
-        CALL    FPBCDE          ; Angle to FPREG
+        LD      (FPREG),DE      ; Angle to FPREG
+        LD      (FPREG+2),BC
         CALL    COS             ; Get COS of angle
         JP      DIV             ; TAN = SIN / COS
 
@@ -4119,30 +4082,35 @@ ATN1:   LD      HL,ATNTAB       ; Coefficient table
         LD      HL,HALFPI       ; PI/2 - angle in case > 1
         RET                     ; Number > 1 - Sub from PI/2
 
-ATNTAB: .BYTE   9                       ; Table used by ATN
-        .BYTE   04AH,0D7H,03BH,078H     ; 1/17
-        .BYTE   002H,06EH,084H,07BH     ;-1/15
-        .BYTE   0FEH,0C1H,02FH,07CH     ; 1/13
-        .BYTE   074H,031H,09AH,07DH     ;-1/11
-        .BYTE   084H,03DH,05AH,07DH     ; 1/9
-        .BYTE   0C8H,07FH,091H,07EH     ;-1/7
-        .BYTE   0E4H,0BBH,04CH,07EH     ; 1/5
-        .BYTE   06CH,0AAH,0AAH,07FH     ;-1/3
-        .BYTE   000H,000H,000H,081H     ; 1/1
-
+ATNTAB: DEFB    9                       ; Table used by ATN
+        DEFB    04AH,0D7H,03BH,078H     ; 1/17
+        DEFB    002H,06EH,084H,07BH     ;-1/15
+        DEFB    0FEH,0C1H,02FH,07CH     ; 1/13
+        DEFB    074H,031H,09AH,07DH     ;-1/11
+        DEFB    084H,03DH,05AH,07DH     ; 1/9
+        DEFB    0C8H,07FH,091H,07EH     ;-1/7
+        DEFB    0E4H,0BBH,04CH,07EH     ; 1/5
+        DEFB    06CH,0AAH,0AAH,07FH     ;-1/3
+        DEFB    000H,000H,000H,081H     ; 1/1
 
 ARET:   RET                     ; A RETurn instruction
+ARETN:  RETN                    ; A RETurN from NMI
 
-GETINP: RST	    10H             ;input a character
+CLS:    PUSH    HL              ; Save code string address
+        LD      HL,CLRSCRN      ; ASCII Clear screen
+        CALL    PRS             ; Output string
+        POP     HL              ; Restore code string address
         RET
 
-CLS: 
-        LD      A,CS            ; ASCII Clear screen
-        JP      MONOUT          ; Output character
+CLRSCRN:
+        DEFB    ESC,"[2J",0     ; VT100 Clear screen escape code
 
-WIDTH:  CALL    GETINT          ; Get integer 0-255
-        LD      A,E             ; Width to A
+WIDTH:  CALL    GETINT          ; Get integer 0-255 in A
         LD      (LWIDTH),A      ; Set width
+        CALL    CHKSYN          ; Make sure ',' follows
+        DEFB    ','
+        CALL    GETINT          ; Get integer 0-255 in A
+        LD      (COMMAN),A      ; Set comma width
         RET
 
 LINES:  CALL    GETNUM          ; Get a number
@@ -4163,42 +4131,273 @@ DOKE:   CALL    GETNUM          ; Get a number
         CALL    DEINT           ; Get integer -32768 to 32767
         PUSH    DE              ; Save address
         CALL    CHKSYN          ; Make sure ',' follows
-        .BYTE      ','
+        DEFB    ','
         CALL    GETNUM          ; Get a number
         CALL    DEINT           ; Get integer -32768 to 32767
-        EX      (SP),HL         ; Save value,get address
+        EX      (SP),HL         ; Save value, get address
         LD      (HL),E          ; Save LSB of value
         INC     HL
         LD      (HL),D          ; Save MSB of value
         POP     HL              ; Restore code string address
         RET
 
+MONITR: JP      $0000           ; Cold Start (Normally Monitor Start)
 
-; HEX$(nn) Convert 16 bit number to Hexadecimal string
 
-HEX: 	CALL	TSTNUM          ; Verify it's a number
-        CALL	DEINT           ; Get integer -32768 to 32767
-        PUSH	BC              ; Save contents of BC
-        LD	    HL,PBUFF
-        LD	    A,D             ; Get high order into A
+        ; MEEK I,J where I is signed integer and J is 16 byte blocks
+        ; uses  : af, bc, de, hl
+        ; (C) feilipu
+
+MEEK:
+        CALL    GETNUM          ; Get address
+        CALL    DEINT           ; Get integer -32768 to 32767 to DE
+        PUSH    DE              ; Save address
+        CALL    CHKSYN          ; Make sure ',' follows
+        DEFB    ','
+        CALL    GETINT          ; Get integer 0-255 in A
+        LD      C,A             ; Get blocks (of 16 bytes) to C
+        OR      A               ; Check for zero blocks
+        EX      (SP),HL         ; Recover address, save code string address
+MEEKLP:
+        JP      Z,POPHL         ; Return
+        CALL    PRNTCRLF        ; New line
+        CALL    PRHL            ; Print address
+        LD      A,':'           ; Load colon
+        CALL    OUTC            ; Output character
+        LD      A,' '           ; Load space
+        CALL    OUTC            ; Output character
+        PUSH    HL              ; Preserve block base address
+        LD      B,16            ; 16 byte blocks
+MEEKLLP:
+        LD      A,' '           ; Load space
+        CALL    OUTC            ; Output character
+        LD      A,(HL)          ; Read byte at address
+        CALL    PRHEX           ; Print byte in HEX
+        INC     HL              ; Get next address
+        DJNZ    MEEKLLP         ; Do 16 byte blocks
+
+        LD      A,' '           ; Load space
+        CALL    OUTC            ; Output character
+        LD      A,' '           ; Load space
+        CALL    OUTC            ; Output character
+        POP     HL              ; Recover block base address
+        LD      B,16            ; 16 byte blocks
+MEEKASC:
+        LD      A,(HL)          ; Read byte at address
+        CP      DEL             ; Greater than ASCII DEL?
+        JP      NC,MEEKDOT
+        CP      ' '             ; Less than ASCII space?
+        JP      C,MEEKDOT
+        DEFB    11H             ; Skip "LD A,'.'"
+MEEKDOT:
+        LD      A,'.'           ; Load an ASCII dot
+        CALL    OUTC            ; Output ASCII character
+        INC     HL              ; Get next address
+        DJNZ    MEEKASC         ; Do 16 byte blocks
+
+        DEC     C               ; Decrement block count
+        JP      MEEKLP
+
+
+        ; MOKE I where I is signed integer
+        ; uses  : af, de, hl
+        ; (C) feilipu
+
+MOKE:
+        CALL    GETNUM          ; Get address
+        CALL    DEINT           ; Get integer -32768 to 32767
+        EX      DE,HL           ; Move address
+MOKELP:
+        PUSH    HL              ; Save address
+        CALL    PRHL            ; Print address in HEX
+        LD      A,':'           ; Load colon
+        CALL    OUTC            ; Output character
+        LD      A,' '           ; Space
+        CALL    OUTC            ; Output character
+        LD      A,' '           ; Space
+        CALL    OUTC            ; Output character
+        LD      A,(HL)          ; Read byte at address
+        CALL    PRHEX           ; Print byte in HEX
+        LD      A,' '           ; Space
+        CALL    OUTC            ; Output character
+        CALL    PROMPT          ; Output "? ", get input RINPUT
+        JP      C,BRKRET        ; CTRLC - break to command line
+        CALL    GETCHR          ; Get next character
+        JP      Z,MOKESKP       ; CR - skip byte store
+        DEC     HL              ; DEC 'cos GETCHR INCs
+        CALL    HLHEX           ; Get (HL) HEX into HL
+        POP     DE              ; Restore address
+        EX      DE,HL
+        LD      (HL),E          ; Save byte in address
+        INC     HL              ; Next address
+        JP      MOKELP          ; Do another address
+
+MOKESKP:
+        POP     HL              ; Restore address
+        INC     HL              ; Next address
+        JP      MOKELP          ; Do another address
+
+
+        ; To print HEX numbers from HL
+        ; uses  : af, hl
+        ; (C) feilipu
+
+PRHL:
+        LD      A,H             ; Load high byte
+        CALL    PRHEX
+        LD      A,L             ; Load low byte
+PRHEX:
+        PUSH    AF
+        RRCA
+        RRCA
+        RRCA
+        RRCA
+        CALL    PRHEXN
+        POP     AF
+PRHEXN:
+        AND     0FH
+        ADD     A,90H           ; Standard HEX to ASCII routine
+        DAA
+        ADC     A,40H
+        DAA
+        JP      OUTC            ; Output character
+
+
+        ; To get number in (HL) HEX into HL
+        ; uses  : af, de, hl
+        ; (C) feilipu
+
+HLHEX:
+        EX      DE,HL           ; Move address to DE
+        LD      HL,0            ; Zero out the value
+        CALL    GETHEX          ; Check the address (DE) for valid hex
+        JP      C,HXERR         ; First value wasn't hex, HX error
+        JP      HLHEXH          ; Convert first character
+HLHEXL:
+        CALL    GETHEX          ; Get second and additional characters
+        RET     C               ; Exit if not a hex character
+HLHEXH:
+        ADD     HL,HL           ; Shift 4 bits to the left
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        OR      L               ; Add in D0-D3 into L
+        LD      L,A             ; Save new value
+        JP      HLHEXL          ; And continue until all hex characters are in HL
+
+
+        ; Load Intel HEX into program memory.
+        ; uses  : af, bc, de, hl
+        ; (C) feilipu
+
+HLOAD:
+        ret NZ                  ; return if any more on line
+        call HLD_WAIT_COLON     ; wait for first colon and address data
+        ld hl,(ARREND)          ; start of free memory
+        or a                    ; clear carry flag
+        sbc hl,de
+        jp NC,OMERR             ; if address is below array end, out of memory
+        dec de                  ; go one Byte lower
+        ld hl,(LSTRAM)          ; get last ram address
+        or a                    ; clear carry flag
+        sbc hl,de
+        jp C,HLD_HIGH_RAM       ; if last ram lower leave it, otherwise
+        ld (LSTRAM),de          ; store new last ram location
+        ld hl,-50               ; reserve 50 bytes for string space
+        add hl,de               ; allocate string space
+        ld (STRSPC),hl          ; save string space location
+HLD_HIGH_RAM:
+        inc de
+        ld (USR+1),de           ; store first address as "USR(x)" location
+        jp HLD_READ_DATA        ; now get the first data
+
+HLD_WAIT_COLON:
+        rst 10h                 ; Rx byte in A
+        cp ':'                  ; wait for ':'
+        jp NZ,HLD_WAIT_COLON
+        ld c,0                  ; reset C to compute checksum
+        call HLD_READ_BYTE      ; read byte count
+        ld b,a                  ; store it in B
+        call HLD_READ_BYTE      ; read upper byte of address
+        ld d,a                  ; store in D
+        call HLD_READ_BYTE      ; read lower byte of address
+        ld e,a                  ; store in E
+        call HLD_READ_BYTE      ; read record type
+        dec a                   ; check if record type is 01 (end of file)
+        jp Z,HLD_END_LOAD
+        inc a                   ; check if record type is 00 (data)
+        jp NZ,TMERR             ; if not, type mismatch error
+        ret
+
+HLD_READ:
+        call HLD_WAIT_COLON     ; wait for the next colon and address data
+HLD_READ_DATA:
+        call HLD_READ_BYTE
+        ld (de+),a              ; write the byte at the RAM address, increment
+        djnz HLD_READ_DATA      ; if b non zero, loop to get more data
+
+HLD_READ_CHKSUM:
+        call HLD_READ_BYTE      ; read checksum, but we don't need to keep it
+        ld a,c                  ; lower byte of C checksum should be 0
+        or a
+        jp NZ,HXERR             ; non zero, we have an issue
+        jp HLD_READ
+
+HLD_END_LOAD:
+        call HLD_READ_BYTE      ; read checksum, but we don't need to keep it
+        ld a,c                  ; lower byte of C checksum should be 0
+        or a
+        jp NZ,HXERR             ; non zero, we have an issue
+        jp BRKRET               ; return to command line
+
+HLD_READ_BYTE:                  ; returns byte in A, checksum in C
+        call HLD_READ_NIBBLE    ; read the first nibble
+        rlca                    ; shift it left by 4 bits
+        rlca
+        rlca
+        rlca
+        ld l,a                  ; temporarily store the first nibble in L
+        call HLD_READ_NIBBLE    ; get the second (low) nibble
+        or l                    ; assemble two nibbles into one byte in A
+        ld l,a                  ; put assembled byte back into L
+        add a,c                 ; add the byte read to C (for checksum)
+        ld c,a
+        ld a,l
+        ret                     ; return the byte read in A (L = char received too)
+
+HLD_READ_NIBBLE:
+        rst 10h                 ; Rx byte in A
+        sub '0'
+        cp 10
+        ret C                   ; if A<10 just return
+        sub 7                   ; else subtract 'A'-'0' (17) and add 10
+        ret
+
+        ; HEX$(nn) Convert signed 16 bit number to Hexadecimal string
+        ; (C) Searle
+
+HEX:    CALL    DEINT           ; Get integer -32768 to 32767
+        PUSH    BC              ; Save contents of BC
+        LD      HL,PBUFF
+        LD      A,D             ; Get high order into A
         CP      $0
-		JR      Z,HEX2          ; Skip output if both high digits are zero
+        JP      Z,HEX2          ; Skip output if both high digits are zero
         CALL    BYT2ASC         ; Convert D to ASCII
-		LD      A,B
-		CP      '0'
-		JR      Z,HEX1          ; Don't store high digit if zero
-        LD	    (HL),B          ; Store it to PBUFF
-        INC	    HL              ; Next location
-HEX1:   LD	    (HL),C          ; Store C to PBUFF+1
+        LD      A,B
+        CP      '0'
+        JP      Z,HEX1          ; Don't store high digit if zero
+        LD      (HL),B          ; Store it to PBUFF
         INC     HL              ; Next location
-HEX2:   LD	    A,E             ; Get lower byte
+HEX1:   LD      (HL),C          ; Store C to PBUFF+1
+        INC     HL              ; Next location
+HEX2:   LD      A,E             ; Get lower byte
         CALL    BYT2ASC         ; Convert E to ASCII
-		LD      A,D
+        LD      A,D
         CP      $0
-		JR      NZ,HEX3         ; If upper byte was not zero then always print lower byte
-		LD      A,B
-		CP      '0'             ; If high digit of lower byte is zero then don't print
-		JR      Z,HEX4
+        JP      NZ,HEX3         ; If upper byte was not zero then always print lower byte
+        LD      A,B
+        CP      '0'             ; If high digit of lower byte is zero then don't print
+        JP      Z,HEX4
 HEX3:   LD      (HL),B          ; to PBUFF+2
         INC     HL              ; Next location
 HEX4:   LD      (HL),C          ; to PBUFF+3
@@ -4211,12 +4410,12 @@ HEX4:   LD      (HL),C          ; to PBUFF+3
         LD      HL,PBUFF        ; Reset to start of PBUFF
         JP      STR1            ; Convert the PBUFF to a string and return it
 
-BYT2ASC	LD      B,A             ; Save original value
+BYT2ASC:LD      B,A             ; Save original value
         AND     $0F             ; Strip off upper nybble
         CP      $0A             ; 0-9?
-        JR      C,ADD30         ; If A-F, add 7 more
+        JP      C,ADD30         ; If A-F, add 7 more
         ADD     A,$07           ; Bring value up to ASCII A-F
-ADD30	ADD     A,$30           ; And make ASCII
+ADD30:  ADD     A,$30           ; And make ASCII
         LD      C,A             ; Save converted char to C
         LD      A,B             ; Retrieve original value
         RRCA                    ; and Rotate it right
@@ -4225,152 +4424,56 @@ ADD30	ADD     A,$30           ; And make ASCII
         RRCA
         AND     $0F             ; Mask off upper nybble
         CP      $0A             ; 0-9? < A hex?
-        JR      C,ADD301        ; Skip Add 7
+        JP      C,ADD301        ; Skip Add 7
         ADD     A,$07           ; Bring it up to ASCII A-F
-ADD301	ADD     A,$30           ; And make it full ASCII
+ADD301: ADD     A,$30           ; And make it full ASCII
         LD      B,A             ; Store high order byte
-        RET	
+        RET
 
-; Convert "&Hnnnn" to FPREG
-; Gets a character from (HL) checks for Hexadecimal ASCII numbers "&Hnnnn"
-; Char is in A, NC if char is ;<=>?@ A-z, CY is set if 0-9
-HEXTFP  EX      DE,HL           ; Move code string pointer to DE
-        LD      HL,$0000        ; Zero out the value
+        ; Convert "&nnnn" ASCII HEX to FPREG
+        ; Gets a character from (HL) checks for Hexadecimal ASCII numbers "&nnnn"
+        ; Char is in A, NC if char is ;<=>?@ A-z, CY is set if 0-9
+        ; (C) Searle
+
+HEXTFP: EX      DE,HL           ; Move code string pointer to DE
+        LD      HL,0            ; Zero out the value
         CALL    GETHEX          ; Check the number for valid hex
         JP      C,HXERR         ; First value wasn't hex, HX error
-        JR      HEXLP1          ; Convert first character
-HEXLP   CALL    GETHEX          ; Get second and addtional characters
-        JR      C,HEXIT         ; Exit if not a hex character
-HEXLP1  ADD     HL,HL           ; Rotate 4 bits to the left
+        JP      HEXLP1          ; Convert first character
+HEXLP:  CALL    GETHEX          ; Get second and additional characters
+        JP      C,HEXIT         ; Exit if not a hex character
+HEXLP1: ADD     HL,HL           ; Shift 4 bits to the left
         ADD     HL,HL
         ADD     HL,HL
         ADD     HL,HL
         OR      L               ; Add in D0-D3 into L
         LD      L,A             ; Save new value
-        JR      HEXLP           ; And continue until all hex characters are in
+        JP      HEXLP           ; And continue until all hex characters are in
 
-GETHEX  INC     DE              ; Next location
+GETHEX: INC     DE              ; Next location
         LD      A,(DE)          ; Load character at pointer
+        CP      'H'
+        JP      Z,GETHEX        ; Skip "H"
         CP      ' '
         JP      Z,GETHEX        ; Skip spaces
         SUB     $30             ; Get absolute value
         RET     C               ; < "0", error
         CP      $0A
-        JR      C,NOSUB7        ; Is already in the range 0-9
+        JP      C,NOSUB7        ; Is already in the range 0-9
         SUB     $07             ; Reduce to A-F
         CP      $0A             ; Value should be $0A-$0F at this point
         RET     C               ; CY set if was :            ; < = > ? @
-NOSUB7  CP      $10             ; > Greater than "F"?
+NOSUB7: CP      $10             ; > Greater than "F"?
         CCF
         RET                     ; CY set if it wasn't valid hex
-    
-HEXIT   EX      DE,HL           ; Value into DE, Code string into HL
+
+HEXIT:  EX      DE,HL           ; Value into DE, Code string into HL
         LD      A,D             ; Load DE into AC
-        LD      C,E             ; For prep to 
+        LD      C,E             ; For prep to
         PUSH    HL
         CALL    ACPASS          ; ACPASS to set AC as integer into FPREG
         POP     HL
         RET
 
-HXERR:  LD      E,HX            ; ?HEX Error
-        JP      ERROR
-
-; BIN$(NN) Convert integer to a 1-16 char binary string
-BIN:    CALL    TSTNUM          ; Verify it's a number
-        CALL    DEINT           ; Get integer -32768 to 32767
-BIN2:   PUSH    BC              ; Save contents of BC
-        LD      HL,PBUFF
-        LD      B,17            ; One higher than max char count
-ZEROSUP:                        ; Suppress leading zeros
-        DEC     B               ; Max 16 chars
-        LD      A,B
-        CP      $01
-        JR      Z,BITOUT        ; Always output at least one character
-        RL      E
-        RL      D
-        JR      NC,ZEROSUP
-        JR      BITOUT2
-BITOUT:      
-        RL      E
-        RL      D               ; Top bit now in carry
-BITOUT2:
-        LD      A,'0'           ; Char for '0'
-        ADC     A,0             ; If carry set then '0' --> '1'
-        LD      (HL),A
-        INC     HL
-        DEC     B
-        JR      NZ,BITOUT
-        XOR     A               ; Terminating character
-        LD      (HL),A          ; Store zero to terminate
-        INC     HL              ; Make sure PBUFF is terminated
-        LD      (HL),A          ; Store the double zero there
-        POP     BC
-        LD      HL,PBUFF
-        JP      STR1
-
-; Convert "&Bnnnn" to FPREG
-; Gets a character from (HL) checks for Binary ASCII numbers "&Bnnnn"
-BINTFP: EX      DE,HL           ; Move code string pointer to DE
-        LD      HL,$0000        ; Zero out the value
-        CALL    CHKBIN          ; Check the number for valid bin
-        JP      C,BINERR        ; First value wasn't bin, HX error
-BINIT:  SUB     '0'
-        ADD     HL,HL           ; Rotate HL left
-        OR      L
-        LD      L,A
-        CALL    CHKBIN          ; Get second and addtional characters
-        JR      NC,BINIT        ; Process if a bin character
-        EX      DE,HL           ; Value into DE, Code string into HL
-        LD      A,D             ; Load DE into AC
-        LD      C,E             ; For prep to 
-        PUSH    HL
-        CALL    ACPASS          ; ACPASS to set AC as integer into FPREG
-        POP     HL
-        RET
-
-; Char is in A, NC if char is 0 or 1
-CHKBIN: INC     DE
-        LD      A,(DE)
-        CP      ' '
-        JP      Z,CHKBIN        ; Skip spaces
-        CP      '0'             ; Set C if < '0'
-        RET     C
-        CP      '2'
-        CCF                     ; Set C if > '1'
-        RET
-
-BINERR: LD      E,BN            ; ?BIN Error
-        JP      ERROR
-
-
-JJUMP1: 
-        LD      IX,-1           ; Flag cold start
-        JP      CSTART          ; Go and initialise
-
-MONOUT: 
-        JP      $0008           ; output a char
-
-
-MONITR: 
-        JP      $0000           ; Restart (Normally Monitor Start)
-
-
-INITST: LD      A,0             ; Clear break flag
-        LD      (BRKFLG),A
-        JP      B_INIT
-
-ARETN:  RETN                    ; Return from NMI
-
-
-TSTBIT: PUSH    AF              ; Save bit mask
-        AND     B               ; Get common bits
-        POP     BC              ; Restore bit mask
-        CP      B               ; Same bit set?
-        LD      A,0             ; Return 0 in A
-        RET
-
-OUTNCR: CALL    OUTC            ; Output character in A
-        JP      PRNTCRLF        ; Output CRLF
-
-.end
+END:
 

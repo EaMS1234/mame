@@ -24,3 +24,19 @@
 3rdparty/flac/test/cuesheets/*.cue                           -text
 3rdparty/flac/test/flac-to-flac-metadata-test-files/*.meta   -text
 3rdparty/flac/test/metaflac-test-files/*.meta                -text
+
+# ============================================================================
+# Computador Z80 + ESP32
+# ============================================================================
+
+# Imagens que vao para EEPROM e cartao SD. O "* text=auto" la em cima deixa a
+# decisao para o auto-detect do git; aqui nao queremos "provavelmente". Um
+# unico 0D virado 0A estraga a ROM, e o sintoma seria a maquina nao bootar.
+roms/**/*.bin                     -text
+entrega/**/*.bin                  -text
+roms/**/*.hex                     -text
+
+# Fonte do NASCOM BASIC, do Grant Searle, intocado e com CRLF. Mantemos byte
+# a byte igual ao original para que o diff contra o upstream continue limpo.
+# O traduz.py normaliza CRLF antes de montar, entao nada depende disto.
+roms/basic/nascom_basic_orig.asm  -text

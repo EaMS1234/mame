@@ -12,6 +12,7 @@ Uso:  python3 esp32.py roms/meuprog.bin
 """
 import os
 import shutil
+import socket
 import struct
 import sys
 import threading
@@ -31,20 +32,13 @@ SDROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdcard")
 # binarios que podem valer 04h. Cada um tem o seu proprio enquadramento.
 BINARIOS = {0x12, 0x23, 0x25}
 
-# Opcodes que podem conviver com saida de TEXTO no mesmo fio.
+# Com o RST 08h enquadrado (ver bios_putchar), TODO byte que vem do Z80 e
+# protocolo: o texto chega como syscall 01h, um caractere por vez. Nao ha
+# mais o que desambiguar, e os opcodes de rede voltam a funcionar.
 #
-# O protocolo tem um furo: os opcodes de rede e bluetooth colidem com ASCII
-# imprimivel - 21h e '!', 22h e '"', 23h e '#', 24h e '$', 25h e '%',
-# 31h e '1', 32h e '2', 41h e 'A'. Enquanto o Z80 so falava o protocolo isso
-# nao aparecia, porque TUDO era opcode. Mas o BASIC escreve texto cru pela
-# serial (RST 08h) e tambem usa LOAD/SAVE: no mesmo fio, 'A' seria lido como
-# "leia o timer".
-#
-# Os opcodes abaixo de 20h sao seguros, porque sao caracteres de controle que
-# nenhum programa normal imprime (CR, LF, BS e BEL nao estao entre eles).
-# Entao no modo terminal servimos so estes - que por sorte incluem tudo que o
-# LOAD e o SAVE precisam - e tratamos qualquer outro byte como texto.
-SEGUROS = {0x01, 0x02, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16}
+# Antes disso existia aqui uma lista de "opcodes seguros" - so os abaixo de
+# 20h - porque os de rede batem em ASCII imprimivel: '"' e 22h, 'A' e 41h.
+# Digitar uma aspa derrubava o terminal. Era remendo, nao solucao.
 
 INTR = "\x03"      # Ctrl+C
 INTR_SAIR = 1.5    # dois Ctrl+C dentro deste intervalo encerram
@@ -120,6 +114,54 @@ class Esp32:
                 )
         self.log("imagem carregada; Z80 executando a partir de $2000")
 
+    # -------------------------------------------------------------- rede
+    def _abre_escuta(self, porta):
+        """Abre um socket de escuta de verdade e guarda o que chegar.
+
+        O protocolo preve avisar o Z80 por CALL (HL) quando chega pacote,
+        mas a BIOS nao implementa isso - depende de interrupcao, e elas
+        estao desligadas. Entao o que chega fica aqui, e nao ha opcode para
+        o Z80 vir buscar. Abrir a porta funciona; receber, nao.
+        """
+        self._fecha_escuta()
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("0.0.0.0", porta))
+        srv.listen(1)
+        # Timeout no accept para a thread acordar sozinha e checar se ainda
+        # deve viver. Fechar o socket de outra thread enquanto esta aqui
+        # bloqueada e corrida: o descritor some, mas a chamada pode nao
+        # acordar - e a porta fica presa.
+        srv.settimeout(0.3)
+        self.escuta = srv
+        self.recebido = bytearray()
+
+        def aceita():
+            while self.escuta is srv:
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                with conn:
+                    while True:
+                        d = conn.recv(1024)
+                        if not d:
+                            break
+                        self.recebido.extend(d)
+                        self.log(f"TCP recebeu {d!r} (sem opcode para entregar ao Z80)")
+
+        threading.Thread(target=aceita, daemon=True).start()
+
+    def _fecha_escuta(self):
+        srv, self.escuta = getattr(self, "escuta", None), None
+        if srv:
+            try:
+                srv.close()
+            except OSError:
+                pass
+
     # ------------------------------------------------------------ teclado
     def _modo_bruto(self):
         """Coloca o terminal em modo bruto, como o minicom faz.
@@ -145,6 +187,17 @@ class Esp32:
         fd = sys.stdin.fileno()
         antes = termios.tcgetattr(fd)
         tty.setraw(fd)
+
+        # setraw desliga TAMBEM o processamento de SAIDA (OPOST), e ai um
+        # "\n" sozinho nao vira "\r\n": o texto sai em escada, cada linha
+        # comecando onde a anterior terminou, e o cursor acaba na margem
+        # direita. Dai o que voce digita aparece torto.
+        #
+        # Queremos entrada bruta (sem eco, sem buffer de linha, Ctrl+C
+        # passando para o Z80) mas saida normal. Entao religamos OPOST.
+        agora = termios.tcgetattr(fd)
+        agora[1] |= termios.OPOST | termios.ONLCR
+        termios.tcsetattr(fd, termios.TCSADRAIN, agora)
         return (termios, fd, antes)
 
     def _restaura(self, estado):
@@ -216,23 +269,16 @@ class Esp32:
     def _serve_laco(self, terminal):
         while self.s.is_connected:
             op = self._rx(1)[0]
-            if terminal and op not in SEGUROS:
-                # flush a CADA caractere. O stdout do Python e bufferizado por
-                # linha, entao sem isto o que voce digita fica preso ate o
-                # Enter - a tela parece nao estar recebendo nada. Como o
-                # terminal esta em modo bruto e nao ecoa, este e o UNICO eco
-                # que existe: se ele atrasa, voce digita as cegas.
-                self.out.write(chr(op))
-                self.out.flush()
-                continue
             if op in BINARIOS:
                 payload = self._le_binario(op)
             else:
                 payload = self._rx_until_eot()
-            if terminal:
-                # No modo terminal os opcodes sao raros (so LOAD/SAVE), entao
-                # vale registrar cada um: e o unico sinal visivel de que o
-                # programa falou com o cartao.
+            if terminal and op != 0x01:
+                # Registra os pedidos, mas NUNCA o 01h: com o RST 08h
+                # enquadrado, ele e um por caractere impresso. Logar cada um
+                # inunda a tela e, pior, deixa o host tao lento que o buffer
+                # do socket estoura e BYTES SE PERDEM - quadros chegam
+                # colados, do tipo [01h]'u'[01h]'a'[04h].
                 self.log(f"opcode {op:02X}h payload={payload!r}")
             try:
                 self.despacha(op, payload)
@@ -315,26 +361,54 @@ class Esp32:
             self.s.write(OK)
 
         elif op == 0x22:                                # wifi off
+            self.log("wifi desconectado")
             self.wifi = None
 
         elif op == 0x23:                                # abrir socket TCP
-            self.tcp_ports.add(p)
-            self.log(f"socket TCP aberto na porta {p}")
-            self.s.write(OK)
+            # Socket de VERDADE. No ESP32 real e o mesmo: a diferenca e que
+            # aqui quem tem a pilha de rede e o PC.
+            porta = p
+            if not self.wifi:
+                self.log("23h recusado: sem wifi")
+                self.s.write(ERRO)
+            else:
+                try:
+                    self._abre_escuta(porta)
+                    self.log(f"socket TCP escutando na porta {porta}")
+                    self.s.write(OK)
+                except OSError as e:
+                    self.log(f"23h falhou: {e}")
+                    self.s.write(ERRO)
 
         elif op == 0x24:                                # fechar socket TCP
-            self.tcp_ports.clear()
+            self._fecha_escuta()
+            self.log("socket TCP fechado")
 
         elif op == 0x25:                                # enviar TCP
             ip, porta, texto = p
-            self.log(f"TCP -> {'.'.join(map(str, ip))}:{porta} {texto!r}")
-            self.s.write(OK if self.wifi else ERRO)
+            destino = ".".join(map(str, ip))
+            if not self.wifi:
+                self.log("25h recusado: sem wifi")
+                self.s.write(ERRO)
+            else:
+                try:
+                    with socket.create_connection((destino, porta), timeout=3) as c:
+                        c.sendall(texto)
+                    self.log(f"TCP -> {destino}:{porta} {texto!r}")
+                    self.s.write(OK)
+                except OSError as e:
+                    self.log(f"TCP -> {destino}:{porta} falhou: {e}")
+                    self.s.write(ERRO)
 
         elif op == 0x31:                                # bluetooth on
+            # Nao ha bluetooth para emular num PC sem radio pareado. Aceitamos
+            # e registramos; no ESP32 real e aqui que entra a pilha BT.
             self.bt = p.decode("latin-1")
+            self.log(f"bluetooth: {self.bt}")
             self.s.write(OK)
 
         elif op == 0x32:                                # bluetooth off
+            self.log("bluetooth desligado")
             self.bt = None
 
         elif op == 0x41:                                # timer

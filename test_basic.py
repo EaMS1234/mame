@@ -54,16 +54,15 @@ def main() -> int:
     esp = Esp32(s, sdroot=SD, verbose=True, out=cap)
 
     def espera_direto(alvo, limite=40.0):
+        # Com o RST 08h enquadrado, nao existe mais texto cru no fio: ate o
+        # "Memory top?" chega como syscall 01h. Entao esperamos sobre o que
+        # o Esp32 ja decodificou, e nao sobre os bytes da serial.
+        alvo = alvo.decode() if isinstance(alvo, bytes) else alvo
         fim = time.monotonic() + limite
-        buf = bytearray()
         while time.monotonic() < fim:
-            n = s.available()
-            if n:
-                buf.extend(s.readBytes(n))
-                if alvo in buf:
-                    return True
-            else:
-                time.sleep(0.005)
+            if alvo in cap.texto():
+                return True
+            time.sleep(0.02)
         return False
 
     def digita(texto, pausa=0.004):
@@ -85,15 +84,15 @@ def main() -> int:
             falhas.append(nome)
 
     try:
-        esp.boot("roms/basic/basic.bin")
-        if not espera_direto(b"Memory top"):
-            print("sem prompt de memoria"); return 1
-        digita("49151\r")
-        if not espera_direto(b"Ready"):
-            print("BASIC nao ficou pronto"); return 1
-
+        esp.boot("roms/basic56k/basic56.bin")
         threading.Thread(target=esp.serve, kwargs={"terminal": True},
                          daemon=True).start()
+        if not espera_direto(b"Memory top"):
+            print("sem prompt de memoria"); return 1
+        digita("57343\r")
+        if not espera_direto(b"Ok"):
+            print("BASIC nao ficou pronto"); return 1
+
         time.sleep(0.3)
 
         # --- digita o programa ---

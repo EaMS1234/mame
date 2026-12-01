@@ -3,7 +3,7 @@
 Carrega o BASIC, digita um programa .bas nele e devolve o terminal para voce.
 
     python3 basic_run.py                          # so o BASIC, interativo
-    python3 basic_run.py roms/basic/calc.bas      # digita o programa e roda
+    python3 basic_run.py roms/basic56k/calc.bas   # digita o programa e roda
 
 POR QUE ISTO EXISTE
 -------------------
@@ -30,10 +30,12 @@ regiao de boot. Ate lah, o ESP32 digita.
 import sys
 import time
 
+import threading
+
 from esp32 import Esp32
 from serial import MameSerial
 
-IMAGEM = "roms/basic/basic.bin"
+IMAGEM = "roms/basic56k/basic56.bin"
 PORTA = 4000
 
 # Resposta ao "Memory top?" do BASIC.
@@ -44,38 +46,50 @@ PORTA = 4000
 TOPO_MEMORIA = "57343"
 
 
-def espera(s, alvo, limite=30.0, mostra=True):
-    """Acumula RX ate ver `alvo`. Devolve tudo que chegou (bytes)."""
-    fim = time.monotonic() + limite
-    buf = bytearray()
-    while time.monotonic() < fim:
-        n = s.available()
-        if n:
-            pedaco = s.readBytes(n)
-            buf.extend(pedaco)
-            if mostra:
-                sys.stdout.write(pedaco.decode("latin-1", "replace"))
-                sys.stdout.flush()
-            if alvo in buf:
-                return bytes(buf)
-        else:
-            time.sleep(0.005)
-    return bytes(buf)
+def digita(s, texto, tela, limite=1.0):
+    """Envia caractere por caractere, esperando o ECO de cada um.
 
+    O eco e o unico controle de fluxo que existe nesta serial: ele so chega
+    depois que o Z80 processou o caractere anterior. Sem ele, mandar as
+    cegas a cada 3 ms perde bytes quando o BASIC demora um pouco mais - e
+    uma linha entra como "72" em vez de "720", ou um DIM se duplica.
 
-def digita(s, texto, mostra=True):
-    """Envia caractere por caractere, esperando o eco de cada um."""
+    Nao lemos a serial aqui: quem le e o serve() do Esp32, numa thread. Se
+    as duas lessem, roubariam bytes uma da outra. Entao esperamos sobre o
+    texto que o serve() ja decodificou.
+    """
     for ch in texto:
+        antes = len(tela.texto())
         s.write(ch)
-        fim = time.monotonic() + 1.0
-        while s.available() == 0 and time.monotonic() < fim:
+        fim = time.monotonic() + limite
+        while len(tela.texto()) == antes and time.monotonic() < fim:
             time.sleep(0.001)
-        n = s.available()
-        if n and mostra:
-            sys.stdout.write(s.readBytes(n).decode("latin-1", "replace"))
-            sys.stdout.flush()
-        elif n:
-            s.readBytes(n)
+
+
+class Tela:
+    """Recebe o texto que o Esp32 decodifica e deixa esperar por trechos."""
+
+    def __init__(self):
+        self.partes = []
+
+    def write(self, t):
+        self.partes.append(t)
+        sys.stdout.write(t)
+        sys.stdout.flush()
+
+    def flush(self):
+        sys.stdout.flush()
+
+    def texto(self):
+        return "".join(self.partes)
+
+    def espera(self, alvo, limite=40.0):
+        fim = time.monotonic() + limite
+        while time.monotonic() < fim:
+            if alvo in self.texto():
+                return True
+            time.sleep(0.02)
+        return False
 
 
 def main() -> int:
@@ -93,30 +107,31 @@ def main() -> int:
     s.setTimeout(3000)
 
     try:
-        esp = Esp32(s, verbose=True)
+        tela = Tela()
+        esp = Esp32(s, verbose=True, out=tela)
         esp.boot(IMAGEM)                     # banner + upload da imagem
 
-        espera(s, b"Memory top", mostra=False)
-        digita(s, TOPO_MEMORIA + "\r", mostra=False)
-        espera(s, b"Ready")
+        # Quem prepara a maquina roda numa thread; o serve() fica na THREAD
+        # PRINCIPAL. Isso importa: e o serve() que poe o terminal em modo
+        # bruto e o restaura no finally. Em thread daemon o finally nunca
+        # roda, e o terminal ficaria mudo depois de sair.
+        def prepara():
+            tela.espera("Memory top")
+            digita(s, TOPO_MEMORIA + "\r", tela)
+            tela.espera("Ok")
+            if linhas:
+                print(f"\n[basic] digitando {programa} ({len(linhas)} linhas)...")
+                for linha in linhas:
+                    digita(s, linha + "\r", tela)
+                print("\n[basic] programa digitado. Rodando:\n")
+                digita(s, "RUN\r", tela)
+            print("\n[basic] o terminal e seu.")
+            print("[basic]   Ctrl+C          interrompe o programa (break)")
+            print("[basic]   Ctrl+C 2 vezes  encerra tudo")
+            print("[basic]   LOAD \"/x.bas\" e SAVE \"/x.bas\" gravam em ./sdcard/\n")
 
-        if linhas:
-            print(f"\n[basic] digitando {programa} ({len(linhas)} linhas)...")
-            for linha in linhas:
-                # Nao e preciso esperar nada entre as linhas: o digita() ja
-                # espera o ECO de cada caractere, e o eco so chega depois de
-                # o Z80 ter processado o anterior. Ou seja, o proprio eco e o
-                # controle de fluxo. (Havia aqui um espera() de 5 s por um
-                # "\n" que o digita() acabara de consumir - 5 s POR LINHA.)
-                digita(s, linha + "\r")
-            print("\n[basic] programa digitado. Rodando:\n")
-            digita(s, "RUN\r")
-
-        print("\n[basic] o terminal e seu.")
-        print("[basic]   Ctrl+C         interrompe o programa (break)")
-        print("[basic]   Ctrl+C 2 vezes  encerra tudo")
-        print("[basic]   LOAD \"/x.bas\" e SAVE \"/x.bas\" gravam em ./sdcard/\n")
-        esp.serve(terminal=True)             # texto na tela + syscalls de arquivo
+        threading.Thread(target=prepara, daemon=True).start()
+        esp.serve(terminal=True)             # bloqueia ate o duplo Ctrl+C
         return 0
     except KeyboardInterrupt:
         print("\n[basic] encerrado.")
